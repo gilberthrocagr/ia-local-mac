@@ -15,7 +15,10 @@ source "$RAIZ/lib/comun.sh"
 MOTOR_VERSION="b12292"
 MOTOR_SHA256="94b860a529a64aecfe20c4b9ccb9ca6fb4cf9126b019f3380ee02d7951ca11ef"
 MOTOR_URL="https://github.com/ggml-org/llama.cpp/releases/download/$MOTOR_VERSION/llama-$MOTOR_VERSION-bin-macos-arm64.tar.gz"
-MODELO_URL="https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-Q8_0.gguf"
+# Fijado a la versión del repositorio que se probó (no a "main"): si el autor vuelve a subir el
+# archivo, se sigue bajando este y su huella cuadra.
+MODELO_COMMIT="87410e7b9a5c21e6ca70c0c9cc5237de909fe621"
+MODELO_URL="https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/$MODELO_COMMIT/Qwen3.8-27B-Q8_0.gguf"
 MODELO_SHA256="a830e736efa71ce29589ff20b8713333a427e0d46ab774723be23800ad54362d"
 MODELO_BYTES=29116388960
 AIDER_VERSION="0.86.2"
@@ -65,8 +68,8 @@ fi
 paso "3/4 Aider $AIDER_VERSION"
 # aider/versiones.txt cambia lo que no funciona en macOS 27 (scipy). La prueba de que está
 # bien: que Aider sea esa versión y que su scipy cargue (sin ella se cae en carpetas con git).
-AIDER_PY="$HOME/.local/share/uv/tools/aider-chat/bin/python"
-if command -v aider >/dev/null 2>&1 && aider --version 2>/dev/null | /usr/bin/grep -qF "$AIDER_VERSION" \
+AIDER_PY="${UV_TOOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools}/aider-chat/bin/python"
+if [ -x "$IA_AIDER" ] && "$IA_AIDER" --version 2>/dev/null | /usr/bin/grep -qF "$AIDER_VERSION" \
    && "$AIDER_PY" -c "import scipy.sparse.linalg" >/dev/null 2>&1; then
   echo "Ya está."
 else

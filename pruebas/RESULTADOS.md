@@ -105,3 +105,18 @@ repitió bien.
 Con los tests dados solo para leer (`--read`) Aider no pregunta nada, el modelo los tiene en
 cuenta y las cinco salen a la primera. Por eso el README lo recomienda, y también contestar N
 a esa pregunta cuando el archivo no hace falta.
+
+## Revisión del 23-nov-2026: cuatro arreglos
+
+Probados con un motor de mentira (responde como llama-server, sin cargar el modelo) y un proxy
+que apunta toda salida a internet, comparando la versión de antes con la de ahora:
+
+| Arreglo | Antes | Ahora |
+|---|---|---|
+| `ia` no sale a internet (`LITELLM_LOCAL_MODEL_COST_MAP=True`) | 1 salida a `raw.githubusercontent.com` | ninguna |
+| `ia` usa siempre el Aider de `instalar.sh`, aunque haya otro en el PATH | usaba el otro y fallaba | el bueno, contesta |
+| `ia-estado` da la clave a curl por su entrada, no en la orden | la clave se vio 21 veces en `ps` | 0 veces, 5 de 5 bien |
+| `instalar.sh` baja el modelo de una versión fija del repositorio, no de `main` | cambiaría si el autor lo resube | misma huella y tamaño |
+
+También: `ia-profundo` (esfuerzo `xhigh`), un `.env` del proyecto con otra clave y otra dirección
+(no la pisa) y `instalar.sh` en modo reparar (no bajó nada y dejó todo como estaba).

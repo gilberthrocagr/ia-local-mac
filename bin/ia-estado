@@ -16,7 +16,9 @@ SUELTOS="$(ia_motores_vivos | /usr/bin/grep -vx "${PID:-x}" | tr '\n' ' ')"
 if ia_servidor_vivo; then
   RSS="$(ps -p "$PID" -o rss= 2>/dev/null | tr -d ' ')"
   CODIGO=$(ia_curl -s -o /dev/null -w '%{http_code}' -m 2 "$(ia_url /health)")
-  DORMIDO=$(ia_curl -s -m 2 -H "Authorization: Bearer $(cat "$IA_CLAVE" 2>/dev/null)" "$(ia_url /props)" 2>/dev/null \
+  # La clave va a curl por su entrada (-H @-), no en la orden: así no se ve en ps.
+  DORMIDO=$(printf 'Authorization: Bearer %s\n' "$(cat "$IA_CLAVE" 2>/dev/null)" \
+            | ia_curl -s -m 2 -H @- "$(ia_url /props)" 2>/dev/null \
             | python3 -c 'import json,sys; print(json.load(sys.stdin).get("is_sleeping", False))' 2>/dev/null)
   if [ "$DORMIDO" = "True" ]; then
     echo "IA local: EN REPOSO (prendida, pero soltó el modelo de la RAM por no usarse; lo recarga sola al pedirle algo)"

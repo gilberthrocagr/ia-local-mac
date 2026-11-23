@@ -12,6 +12,10 @@ IA_HOST="127.0.0.1"                                 # solo este equipo
 IA_PUERTO="${IA_PUERTO:-18080}"
 IA_CONTEXTO="${IA_CONTEXTO:-131072}"                # tokens que puede tener a la vista
 
+# El Aider que instala instalar.sh con uv (lleva la scipy que funciona en macOS 27). Otro Aider
+# que haya en el PATH (brew, pipx) se cae en las carpetas con git, así que se usa siempre este.
+IA_AIDER="${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}/aider"
+
 IA_ESTADO="$IA_RAIZ/estado"                         # pid, sesiones abiertas y la clave
 IA_LOGS="$IA_RAIZ/logs"
 IA_CLAVE="$IA_ESTADO/clave"

@@ -19,8 +19,6 @@ esac
 ia_preparar_carpetas
 ia_comprobar_instalacion || exit 1
 
-AIDER="$(command -v aider || echo "$HOME/.local/bin/aider")"
-
 # ---------- prender (o reutilizar) el motor ----------
 ia_candado_tomar || exit 1
 ia_sesiones_limpiar
@@ -92,7 +90,11 @@ ENV_AIDER="$IA_ESTADO/aider-$$.env"
 # Aviso de la Mac cuando termina de responder (útil: a veces tarda minutos)
 AVISOS="--notifications"; [ "${IA_AVISOS:-si}" = "no" ] && AVISOS="--no-notifications"
 
-"$AIDER" \
+# Sin esto, litellm (lo que usa Aider para hablar con el motor) baja de GitHub su lista de
+# precios de modelos cada vez que arranca. Con esto usa la copia que trae: nada sale a internet.
+export LITELLM_LOCAL_MODEL_COST_MAP=True
+
+"$IA_AIDER" \
   --env-file "$ENV_AIDER" \
   --model "openai/qwen3.8-$MODO" \
   --weak-model "openai/qwen3.8-rapido" \

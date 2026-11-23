@@ -280,8 +280,8 @@ ia_comprobar_instalacion() {
       ia_aviso "El modelo no tiene la huella comprobada. Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
     fi
   fi
-  if ! command -v aider >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/aider" ]; then
-    ia_aviso "Falta Aider. Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
+  if [ ! -x "$IA_AIDER" ]; then
+    ia_aviso "Falta Aider ($IA_AIDER). Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
   fi
   if [ ! -s "$IA_CLAVE" ]; then
     ia_preparar_carpetas
