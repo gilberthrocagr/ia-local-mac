@@ -249,7 +249,9 @@ clave() {
 estado() {
   local g
   g="$(ia_iphone_pid)"
-  if instalado && [ -n "$g" ]; then
+  if [ -n "$g" ] && ! servicio_cargado; then
+    echo "Modo iPhone: ACTIVO, prendido desde una ventana (entra en Documentos). Tras reiniciar: ia-iphone aqui"
+  elif instalado && [ -n "$g" ]; then
     if [ -f "$PLIST_FIJO" ]; then echo "Modo iPhone: ACTIVO (vuelve solo al iniciar sesión en la Mac)"
     else echo "Modo iPhone: ACTIVO (tras reiniciar la Mac hay que repetir «ia-iphone activar»)"; fi
   elif instalado; then
