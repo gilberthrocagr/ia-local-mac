@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas de las órdenes ia, ia-profundo, ia-apagar e ia-estado.
+"""Pruebas de las órdenes ia, ia-profundo, ia-apagar, ia-estado y el modo iPhone.
 
 Cada prueba abre ia en una terminal de verdad (un pty), igual que la Terminal de la Mac,
 y comprueba que el motor se prende, se comparte y, sobre todo, que se apaga y suelta la
@@ -417,7 +417,8 @@ def p_seguridad():
     sin, _, _ = http("/v1/models", clave=None)
     mala, _, _ = http("/v1/models", clave="clave-falsa")
     buena, _, _ = http("/v1/models")
-    raiz, _, _ = http("/", clave=None)
+    # La página de chat se sirve sin clave (es la del iPhone); hablar con el modelo, no.
+    raiz, _, _ = http("/", clave=None, cabeceras={"Accept-Encoding": "gzip"})
     slots, _, _ = http("/slots")
     _, cab, _ = http("/v1/models", metodo="OPTIONS", clave=None,
                      cabeceras={"Origin": "https://pagina-mala.example", "Access-Control-Request-Method": "POST"})
@@ -427,7 +428,7 @@ def p_seguridad():
     t.escribir("/exit\r")
     t.esperar_fin(60)
     esperar(lambda: not motores(), 20)
-    ok = lista and sin == 401 and mala == 401 and buena == 200 and raiz in (401, 404) and slots in (404, 501) \
+    ok = lista and sin == 401 and mala == 401 and buena == 200 and raiz == 200 and slots in (404, 501) \
         and cors in ("", f"http://127.0.0.1:{PUERTO}") and solo_local
     return ok, (f"sin clave {sin}, clave falsa {mala}, con clave {buena}, página de chat {raiz}, "
                 f"/slots {slots}, CORS para otra web '{cors or 'ninguno'}', solo 127.0.0.1: {solo_local}")
@@ -619,6 +620,55 @@ def p_puerto_activo():
     a.esperar_fin(60)
     apagado = esperar(lambda: not motores(), 20)
     return la and c == 0 and "LISTO" in s and apagado, f"usa el motor ya prendido aunque se pida otro puerto: {'LISTO' in s}"
+
+
+@prueba("modo-iphone")
+def p_iphone():
+    """El guardián del iPhone (lib/iphone.sh) prende el motor con la página y la clave corta,
+    lo vuelve a prender si se cae, convive con una ventana de ia y se apaga con ia-apagar."""
+    limpiar()
+    env = dict(os.environ, IA_REPOSO_SEGUNDOS="20", IA_IPHONE_DESPIERTA="no",
+               IA_IPHONE_INTERVALO="3", IA_CONTEXTO="8192")
+    g = subprocess.Popen(["/bin/bash", str(RAIZ / "lib" / "iphone.sh")], env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        lista = esperar(lambda: http("/health", clave=None)[0] == 200, 600)
+        corta = (RAIZ / "estado" / "clave-iphone").read_text().strip()
+        con_corta = http("/v1/models", clave=corta)[0]
+        pagina = http("/", clave=None, cabeceras={"Accept-Encoding": "gzip"})[0]
+        _, est = orden("ia-estado")
+        activo = "Modo iPhone: activo" in est
+        # El motor se cae: el guardián lo vuelve a prender (la primera vez espera 30 s).
+        viejo = motores()[0][0]
+        os.kill(viejo, signal.SIGKILL)
+        vuelve = esperar(lambda: any(p != viejo for p, _ in motores())
+                         and http("/health", clave=None)[0] == 200, 300)
+        # Sin uso suelta la RAM; un mensaje con la clave corta lo despierta y contesta.
+        duerme = esperar(lambda: ram_motor_gb() < 3, 120)
+        c, _, cuerpo = http("/v1/chat/completions", clave=corta, metodo="POST", cuerpo={
+            "messages": [{"role": "user", "content": "¿Cuánto es 30+31? Responde solo el número."}],
+            "reasoning_effort": "none", "max_tokens": 20})
+        contesta = c == 200 and "61" in cuerpo
+        # Una ventana de ia usa el mismo motor; al cerrarla, el motor sigue para el iPhone.
+        t, abre = abrir_ia(CARPETA)
+        mismo = len(motores()) == 1
+        t.escribir("/exit\r")
+        t.esperar_fin(60)
+        time.sleep(5)
+        sigue = len(motores()) == 1 and "para el iPhone" in t.salida()
+        # ia-apagar lo apaga todo, guardián incluido.
+        orden("ia-apagar")
+        fin = esperar(lambda: g.poll() is not None and not motores(), 40)
+    finally:
+        if g.poll() is None:
+            g.terminate()
+    ok = lista and con_corta == 200 and pagina == 200 and activo and vuelve and duerme \
+        and contesta and abre and mismo and sigue and fin
+    return ok, (f"lista {lista}; clave corta {con_corta}; página {pagina}; ia-estado lo dice {activo}; "
+                f"se cae y vuelve {vuelve}; suelta la RAM {duerme}; despierta y contesta {contesta}; "
+                f"ia comparte el motor {mismo} y al salir sigue para el iPhone {sigue}; "
+                f"ia-apagar apaga todo {fin}")
 
 
 # ---------------------------------------------------------------- correr

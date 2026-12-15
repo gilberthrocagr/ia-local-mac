@@ -35,3 +35,14 @@ IA_REPOSO_SEGUNDOS="${IA_REPOSO_SEGUNDOS:-900}"
 
 # Memoria que necesita libre para ir bien (modelo + contexto), en GB. Medido: 33-35.
 IA_RAM_NECESARIA="${IA_RAM_NECESARIA:-36}"
+
+# ---------- Desde el iPhone (ia-iphone) ----------
+# La página de chat que trae el motor. El motor sigue escuchando solo en este equipo (IA_HOST);
+# al iPhone le llega por Tailscale («tailscale serve»), nunca por internet abierto. Para hablar
+# pide la clave. Sin herramientas ni proxy: no puede tocar archivos ni llamar a otros sitios.
+IA_PAGINA="${IA_PAGINA:-si}"
+# Nombre del servicio de macOS (launchd) que la deja lista al encender la Mac.
+IA_IPHONE_SERVICIO="${IA_IPHONE_SERVICIO:-local.ia-local-mac.iphone}"
+# Mientras el modo iPhone esté activo y la Mac esté enchufada, que no se duerma sola (si se
+# duerme, el iPhone no la encuentra). Con batería se duerme como siempre.
+IA_IPHONE_DESPIERTA="${IA_IPHONE_DESPIERTA:-si}"

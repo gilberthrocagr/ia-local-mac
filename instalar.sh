@@ -5,7 +5,7 @@
 #   1. Motor: llama.cpp oficial para macOS arm64 (con su huella comprobada)
 #   2. Modelo: Qwen3.8-27B Q8_0 de bartowski (29,1 GB, con su huella comprobada)
 #   3. Aider 0.86.2 con uv
-#   4. La clave del motor y las órdenes ia, ia-profundo, ia-apagar, ia-estado en ~/.local/bin
+#   4. La clave del motor y las órdenes ia, ia-profundo, ia-apagar, ia-estado, ia-iphone en ~/.local/bin
 
 set -e
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -83,7 +83,7 @@ if [ ! -s "$IA_CLAVE" ]; then
   ( umask 077; openssl rand -hex 24 > "$IA_CLAVE" )
   echo "Clave nueva en $IA_CLAVE"
 fi
-for o in ia ia-profundo ia-apagar ia-estado; do
+for o in ia ia-profundo ia-apagar ia-estado ia-iphone; do
   ln -sfn "$RAIZ/bin/$o" "$HOME/.local/bin/$o"
   echo "  $HOME/.local/bin/$o"
 done

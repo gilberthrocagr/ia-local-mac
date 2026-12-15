@@ -1,7 +1,8 @@
 # IA local para programar — macOS
 
-Una IA que escribe y arregla código **en tu Mac, sin internet y sin pagar nada**. Solo para
-código: nada de imágenes, vídeo ni chat. Se usa desde la Terminal con [Aider](https://aider.chat).
+Una IA que escribe y arregla código **en tu Mac, sin internet y sin pagar nada**. Nada de
+imágenes ni vídeo. Se usa desde la Terminal con [Aider](https://aider.chat) y, si quieres,
+desde el iPhone con su página de chat ([Desde el iPhone](#desde-el-iphone)).
 
 > Para Mac con **Apple Silicon** (M1 o posterior) y 64 GB de RAM. ¿Tienes un PC con **Windows**
 > y una GPU **NVIDIA**? La versión hermana está en
@@ -32,6 +33,7 @@ cambia tus archivos. Para salir: `/exit`.
 | `ia-profundo` | Problemas difíciles: piensa a fondo antes de responder. Puede tardar varios minutos. |
 | `ia-estado` | Dice si está prendida, cuánta RAM ocupa y cuántas ventanas la usan. |
 | `ia-apagar` | La apaga a la fuerza si algo se quedó trabado. |
+| `ia-iphone` | Para usarla desde el iPhone: `activar`, `desactivar`, `clave`. Ver abajo. |
 
 Lo que pongas después de `ia` va a Aider. Por ejemplo `ia tarifa.py` abre Aider con ese
 archivo ya añadido. Dentro de Aider: `/add archivo` añade uno, `/run pytest` ejecuta algo y
@@ -47,6 +49,44 @@ Dos consejos que salen de las pruebas:
 - A veces propone ejecutar algo (**«Run shell command?»**, por ejemplo `pytest`). **Y** lo
   ejecuta y le enseña el resultado para que siga arreglando; **N** no ejecuta nada. Hasta que
   contestes no acepta otra cosa, ni `/exit`.
+
+## Desde el iPhone
+
+Chateas con ella desde el iPhone, **directo con tu Mac**: la conversación no pasa por ninguna
+empresa de IA ni queda abierta a internet. El camino es [Tailscale](https://tailscale.com), una
+red privada y cifrada entre tus aparatos.
+
+1. **Tailscale con la misma cuenta en los dos:** en la Mac (icono arriba → iniciar sesión) y en
+   el iPhone (app Tailscale del App Store).
+2. **En la Mac, una vez:** `ia-iphone activar`. Deja la IA lista ahora y cada vez que inicies
+   sesión en la Mac, y la publica solo en tu red de Tailscale (`tailscale serve`, no `funnel`).
+   La primera vez Tailscale puede pedir que actives HTTPS: abre el enlace que sale y repite.
+3. **En el iPhone:** abre en Safari la dirección que da `ia-iphone` (algo como
+   `https://tu-mac.tu-red.ts.net`). La primera vez pide la clave: la ves con `ia-iphone clave`
+   (doce letras y números en tres grupos; no es la larga de Aider). Con «Compartir → Añadir a
+   pantalla de inicio» queda como una app.
+
+Cómo se porta:
+
+- **La Mac tiene que estar prendida y despierta.** Mientras el modo iPhone esté activo y la Mac
+  enchufada, no se duerme sola (la pantalla sí se apaga). Con batería o con la tapa cerrada se
+  duerme como siempre. Se cambia con `IA_IPHONE_DESPIERTA` en `config.sh`.
+- **La RAM:** al activarla (y al iniciar sesión) carga el modelo; a los 15 minutos sin
+  mensajes lo suelta (el motor queda en menos de 1 GB) y con tu siguiente mensaje lo recarga
+  en unos segundos (medido: 4). Que la página esté abierta no la mantiene cargada.
+- **Comparte el motor con `ia`:** si abres Aider, usa el mismo modelo. Si los dos le piden algo
+  a la vez, uno espera al otro.
+- Si el motor se cae, el guardián (`lib/iphone.sh`) lo vuelve a prender; si se cae seguido,
+  espera cada vez más (hasta 30 min). Lo que pasa queda en `logs/iphone.log`.
+- Si tu carpeta `~/Library/LaunchAgents` es de root (algún instalador la deja así), funciona
+  igual pero no vuelve sola tras reiniciar la Mac: `ia-iphone activar` te dice cómo arreglarlo.
+- `ia-apagar` también la para hasta el próximo inicio de sesión (o `ia-iphone activar`).
+  `ia-iphone desactivar` la quita del todo.
+- **Seguridad:** el motor sigue escuchando solo en `127.0.0.1`; al iPhone le llega por
+  Tailscale. La página se abre sin clave, pero hablar con el modelo la pide. La página no tiene
+  herramientas: no puede tocar archivos ni ejecutar nada en la Mac. Ojo: la ve cualquier
+  aparato de tu red de Tailscale (con la clave).
+- Piensa antes de responder: en la página se elige cuánto (o nada, para respuestas rápidas).
 
 ## La RAM
 
@@ -65,7 +105,8 @@ Dos consejos que salen de las pruebas:
 - **No guarda nada en git por su cuenta.** Tú decides qué se queda (`git diff`, `git commit`).
 - No toca el `.gitignore` de tus proyectos. Sus archivos (`.aider*`) los esconde de git en
   `.git/info/exclude`, que es local y no se sube.
-- No se conecta a internet: el motor solo escucha en `127.0.0.1`, con clave, y sin página de chat.
+- No se conecta a internet: el motor solo escucha en `127.0.0.1`, con clave. Su página de chat
+  solo sale de la Mac si activas el modo iPhone, y entonces solo por tu red de Tailscale.
 
 ## Avisos
 

@@ -10,7 +10,8 @@ ia_preparar_carpetas
 gb() { awk -v k="$1" 'BEGIN {printf "%.1f", k/1048576}'; }
 
 PID="$(ia_pid_servidor)"
-SESIONES="$(ia_sesiones_contar)"
+SESIONES="$(ia_sesiones_de_aider)"
+IPHONE="$(ia_iphone_pid)"
 SUELTOS="$(ia_motores_vivos | /usr/bin/grep -vx "${PID:-x}" | tr '\n' ' ')"
 
 if ia_servidor_vivo; then
@@ -30,9 +31,13 @@ if ia_servidor_vivo; then
   echo "  Memoria que ocupa: $(gb "${RSS:-0}") GB"
   echo "  Sesiones de Aider abiertas: $SESIONES"
   echo "  Motor: pid $PID, puerto $(ia_puerto_activo) (solo este equipo)"
+  if [ -n "$IPHONE" ]; then
+    echo "  Modo iPhone: activo (la tiene prendida para el iPhone; más en ia-iphone)"
+  fi
 else
   echo "IA local: APAGADA (no ocupa RAM)"
   [ "$SESIONES" -gt 0 ] && echo "  Ojo: hay $SESIONES sesión(es) de ia esperando; la siguiente la prende."
+  [ -n "$IPHONE" ] && echo "  Modo iPhone: activo; la vuelve a prender en unos segundos."
 fi
 if [ -n "$SUELTOS" ]; then
   echo "  Ojo: hay un motor suelto (pid $SUELTOS). Apágalo con: ia-apagar"

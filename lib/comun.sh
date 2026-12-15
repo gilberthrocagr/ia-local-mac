@@ -7,6 +7,9 @@ IA_CANDADO="$IA_ESTADO/candado"
 IA_PID_SERVIDOR="$IA_ESTADO/servidor.pid"
 IA_PUERTO_SERVIDOR="$IA_ESTADO/servidor.puerto"
 IA_PID_VIGIA="$IA_ESTADO/vigia.pid"
+IA_PID_IPHONE="$IA_ESTADO/iphone.pid"     # "pid|hora" del guardián del modo iPhone
+IA_CLAVE_IPHONE="$IA_ESTADO/clave-iphone" # clave corta para escribirla en el iPhone
+IA_CLAVES_MOTOR="$IA_ESTADO/claves-motor" # las que acepta el motor: la de Aider y la del iPhone
 
 # Mensajes al usuario. Si la Terminal ya se cerró, no falla.
 ia_aviso() { printf '%s\n' "$*" >&2 2>/dev/null || true; }
@@ -148,13 +151,22 @@ ia_servidor_arrancar() {
          -b 2048 -ub "$IA_UBATCH"
          --jinja --reasoning-budget -1
          --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
-         --no-webui --no-slots
-         --api-key-file "$IA_CLAVE"
+         --no-slots --no-ui-mcp-proxy --no-agent
+         --api-key-file "$IA_CLAVES_MOTOR"
          --cors-origins "http://$IA_HOST:$IA_PUERTO"
          --sleep-idle-seconds "$IA_REPOSO_SEGUNDOS" )
+  # La página de chat (para el iPhone, ver ia-iphone). Sin herramientas ni proxy (arriba).
+  if [ "$IA_PAGINA" = "si" ]; then
+    args=( "${args[@]}" --webui )
+  else
+    args=( "${args[@]}" --no-webui )
+  fi
   if [ "$IA_MTP" = "si" ]; then
     args=( "${args[@]}" --spec-type draft-mtp --spec-draft-n-max "$IA_MTP_N" )
   fi
+  # El motor acepta las dos claves (una por línea): la larga de Aider y, si existe, la del iPhone.
+  ( umask 077
+    { cat "$IA_CLAVE"; [ -s "$IA_CLAVE_IPHONE" ] && cat "$IA_CLAVE_IPHONE"; } > "$IA_CLAVES_MOTOR" )
   echo "===== $(date '+%Y-%m-%d %H:%M:%S') arranca el motor (pedido por la sesión $$)" >> "$IA_LOGS/servidor.log"
   # --load-mode mmap+mlock: el archivo del modelo se mapea (sin copiarlo) y se fija en la RAM.
   # Sin fijarlo, macOS le quita trozos para otras apps y el motor se congela minutos
@@ -259,6 +271,44 @@ ia_sesiones_contar() {
   for f in "$IA_SESIONES"/*; do
     [ -e "$f" ] && n=$((n + 1))
   done
+  echo "$n"
+}
+
+# ---------- modo iPhone ----------
+
+# El pid del guardián del modo iPhone (lib/iphone.sh) si está vivo; si no, nada.
+ia_iphone_pid() {
+  local m
+  m=$(cat "$IA_PID_IPHONE" 2>/dev/null)
+  ia_marca_viva "$m" && echo "${m%%|*}"
+}
+
+# ¿El motor $1 arrancó con la página de chat y las dos claves? (uno de antes del modo iPhone, no)
+ia_motor_al_dia() {
+  local cmd
+  cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
+  case "$cmd" in *--webui*"$IA_CLAVES_MOTOR"*|*"$IA_CLAVES_MOTOR"*--webui*) ;; *) return 1 ;; esac
+  [ -s "$IA_CLAVE_IPHONE" ] || return 0
+  /usr/bin/grep -qxF "$(cat "$IA_CLAVE_IPHONE")" "$IA_CLAVES_MOTOR" 2>/dev/null
+}
+
+# Crea la clave del iPhone si no existe: 12 letras y números fáciles de leer y escribir
+# (sin 0/o, 1/l/i), en tres grupos. Unos 59 bits: de sobra detrás de Tailscale.
+ia_clave_iphone_crear() {
+  local c
+  [ -s "$IA_CLAVE_IPHONE" ] && return 0
+  ia_preparar_carpetas
+  c=$(LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' < /dev/urandom 2>/dev/null | head -c 12)
+  [ "${#c}" = 12 ] || return 1
+  ( umask 077; printf '%s-%s-%s\n' "${c:0:4}" "${c:4:4}" "${c:8:4}" > "$IA_CLAVE_IPHONE" )
+}
+
+# Sesiones de Aider abiertas (las de ia/ia-profundo), sin contar al guardián del iPhone.
+ia_sesiones_de_aider() {
+  local n g
+  n="$(ia_sesiones_contar)"
+  g="$(ia_iphone_pid)"
+  if [ -n "$g" ] && [ -e "$IA_SESIONES/$g" ]; then n=$((n - 1)); fi
   echo "$n"
 }
 

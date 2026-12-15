@@ -1,0 +1,243 @@
+#!/bin/bash
+# ia-iphone             Dice si el modo iPhone está activo y la dirección para abrirla.
+# ia-iphone activar     Deja la IA lista para el iPhone: ahora y cada vez que inicies sesión en la Mac.
+# ia-iphone desactivar  La quita: el motor vuelve a prenderse solo con ia / ia-profundo.
+# ia-iphone clave       Enseña la clave corta para escribirla en el iPhone (y la copia).
+#
+# Cómo llega al iPhone: por Tailscale («tailscale serve»), una red privada entre tus aparatos.
+# Nada pasa por internet abierto ni por otra empresa de IA. Detalles en el README.
+
+YO="$(readlink -f "${BASH_SOURCE[0]}")"
+RAIZ="$(cd "$(dirname "$YO")/.." && pwd -P)"
+source "$RAIZ/config.sh"
+source "$RAIZ/lib/comun.sh"
+
+# Lo normal: el servicio en ~/Library/LaunchAgents, y macOS lo abre en cada inicio de sesión.
+# Si esa carpeta no es tuya (algún instalador la deja de root), va en estado/: funciona igual,
+# pero tras reiniciar la Mac hay que repetir «ia-iphone activar».
+AGENTES="$HOME/Library/LaunchAgents"
+PLIST_FIJO="$AGENTES/$IA_IPHONE_SERVICIO.plist"
+PLIST_LOCAL="$IA_ESTADO/$IA_IPHONE_SERVICIO.plist"
+if [ -w "$AGENTES" ] || { [ ! -e "$AGENTES" ] && [ -w "$HOME/Library" ]; }; then
+  PLIST="$PLIST_FIJO"
+else
+  PLIST="$PLIST_LOCAL"
+fi
+DOMINIO="gui/$(id -u)"
+
+instalado() { [ -f "$PLIST_FIJO" ] || [ -f "$PLIST_LOCAL" ]; }
+
+avisar_si_no_vuelve_solo() {
+  if [ "$PLIST" = "$PLIST_LOCAL" ]; then
+    echo "  Ojo: la carpeta $AGENTES es de $(stat -f %Su "$AGENTES" 2>/dev/null), no tuya. Tras reiniciar la Mac no vuelve"
+    echo "  sola: repite «ia-iphone activar». Para que vuelva sola, una vez (pide tu contraseña):"
+    echo "    sudo chown $(id -un) \"$AGENTES\"  y luego  ia-iphone activar"
+  fi
+}
+
+ts() {
+  local b
+  for b in "$(command -v tailscale 2>/dev/null)" /usr/local/bin/tailscale \
+           /Applications/Tailscale.app/Contents/MacOS/tailscale \
+           /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+    [ -n "$b" ] && [ -x "$b" ] && { "$b" "$@"; return $?; }
+  done
+  return 127
+}
+
+# La dirección de la Mac en Tailscale (ej.: gilberths-macbook-pro.tail1234.ts.net), si hay sesión.
+ts_nombre() {
+  ts status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if d.get("BackendState") == "Running":
+    print((d.get("Self") or {}).get("DNSName", "").rstrip("."))' 2>/dev/null
+}
+
+ts_estado() { ts status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
+
+# ¿«tailscale serve» ya manda el 443 a nuestro motor?
+ts_sirve_al_motor() {
+  ts serve status --json 2>/dev/null | python3 -c '
+import json, sys
+p = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for host, cfg in (d.get("Web") or {}).items():
+    if host.endswith(":443"):
+        for h in (cfg.get("Handlers") or {}).values():
+            if h.get("Proxy", "").rstrip("/") in ("http://127.0.0.1:" + p, "http://localhost:" + p):
+                sys.exit(0)
+sys.exit(1)' "$IA_PUERTO"
+}
+
+servicio_cargado() { launchctl print "$DOMINIO/$IA_IPHONE_SERVICIO" >/dev/null 2>&1; }
+
+# Escribe el plist del servicio en $1.
+escribir_plist() {
+  mkdir -p "$(dirname "$1")"
+  cat > "$1" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Lo crea «ia-iphone activar» y lo borra «ia-iphone desactivar» ($RAIZ). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>$IA_IPHONE_SERVICIO</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>$RAIZ/lib/iphone.sh</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>StandardOutPath</key>
+  <string>$IA_LOGS/iphone.log</string>
+  <key>StandardErrorPath</key>
+  <string>$IA_LOGS/iphone.log</string>
+</dict>
+</plist>
+EOF
+  plutil -lint "$1" >/dev/null
+}
+
+# Publica el motor en la red de Tailscale (solo tus aparatos; no es «funnel»).
+publicar_en_tailscale() {
+  local estado
+  estado="$(ts_estado)"
+  if [ -z "$estado" ]; then
+    echo "  Tailscale: no lo encuentro en esta Mac. Instálalo desde tailscale.com/download y repite: ia-iphone activar"
+    return 1
+  fi
+  if [ "$estado" != "Running" ]; then
+    echo "  Tailscale: sin sesión en esta Mac. Inicia sesión (icono de Tailscale arriba, o la dirección"
+    echo "  que da «tailscale login») y repite: ia-iphone activar"
+    return 1
+  fi
+  if ts_sirve_al_motor; then
+    echo "  Tailscale: ya la publica en tu red privada."
+    return 0
+  fi
+  echo "  Tailscale: la publico en tu red privada (si pide activar HTTPS, abre el enlace que sale)…"
+  if ts serve --bg --yes --https=443 "http://127.0.0.1:$IA_PUERTO" 2>&1 | sed 's/^/    /'; then
+    ts_sirve_al_motor && return 0
+  fi
+  echo "  No se pudo publicar en Tailscale. Mira el mensaje de arriba y repite: ia-iphone activar"
+  return 1
+}
+
+decir_direccion() {
+  local n
+  n="$(ts_nombre)"
+  if [ -n "$n" ] && ts_sirve_al_motor; then
+    echo "  En el iPhone (con Tailscale prendido), abre en Safari:  https://$n"
+    echo "  La primera vez te pide la clave: ia-iphone clave"
+  fi
+}
+
+activar() {
+  ia_preparar_carpetas
+  ia_comprobar_instalacion || exit 1
+  ia_clave_iphone_crear || { echo "No pude crear la clave del iPhone ($IA_CLAVE_IPHONE)."; exit 1; }
+  NUEVO="$IA_ESTADO/servicio.plist.nuevo"
+  escribir_plist "$NUEVO" || { echo "No pude escribir el servicio ($NUEVO)"; exit 1; }
+  if servicio_cargado && cmp -s "$NUEVO" "$PLIST"; then
+    # Ya estaba igual: solo se prende si estaba parado (no recarga el modelo sin necesidad).
+    rm -f "$NUEVO"
+    [ -n "$(ia_iphone_pid)" ] || launchctl kickstart "$DOMINIO/$IA_IPHONE_SERVICIO"
+  else
+    if servicio_cargado; then
+      launchctl bootout "$DOMINIO/$IA_IPHONE_SERVICIO" 2>/dev/null
+      for _ in $(seq 1 40); do servicio_cargado || break; sleep 0.25; done
+    fi
+    rm -f "$PLIST_FIJO" "$PLIST_LOCAL" 2>/dev/null
+    mv -f "$NUEVO" "$PLIST" || { echo "No pude guardar el servicio en $PLIST"; exit 1; }
+    if ! launchctl bootstrap "$DOMINIO" "$PLIST"; then
+      echo "macOS no quiso cargar el servicio ($PLIST)."
+      exit 1
+    fi
+  fi
+  if [ "$PLIST" = "$PLIST_FIJO" ]; then
+    echo "Modo iPhone ACTIVO: la IA queda lista ahora y cada vez que inicies sesión en la Mac."
+  else
+    echo "Modo iPhone ACTIVO: la IA queda lista ahora."
+    avisar_si_no_vuelve_solo
+  fi
+  echo "  Sin uso, a los $((IA_REPOSO_SEGUNDOS / 60)) min suelta el modelo de la RAM y lo recarga con tu siguiente mensaje."
+  [ "$IA_IPHONE_DESPIERTA" = "si" ] && echo "  Enchufada, la Mac no se duerme sola (la pantalla sí se apaga). Con la tapa cerrada se duerme igual."
+  publicar_en_tailscale && decir_direccion
+}
+
+desactivar() {
+  local g
+  if servicio_cargado; then
+    launchctl bootout "$DOMINIO/$IA_IPHONE_SERVICIO" 2>/dev/null
+  fi
+  rm -f "$PLIST_FIJO" "$PLIST_LOCAL" "$IA_ESTADO/servicio.plist.nuevo" 2>/dev/null
+  g="$(ia_iphone_pid)"
+  if [ -n "$g" ]; then
+    kill -TERM "$g" 2>/dev/null
+    for _ in $(seq 1 60); do [ -z "$(ia_iphone_pid)" ] && break; sleep 0.5; done
+  fi
+  if [ "$(ts_estado)" = "Running" ] && ts_sirve_al_motor; then
+    ts serve --https=443 off >/dev/null 2>&1 && echo "Tailscale: dejó de publicarla."
+  fi
+  echo "Modo iPhone DESACTIVADO. La IA vuelve a prenderse solo con ia / ia-profundo."
+  [ -n "$(ia_motores_vivos)" ] && echo "  El motor sigue prendido porque hay una ventana con ia abierta."
+  return 0
+}
+
+clave() {
+  ia_clave_iphone_crear || { echo "No pude crear la clave del iPhone."; exit 1; }
+  printf '%s' "$(cat "$IA_CLAVE_IPHONE")" | pbcopy 2>/dev/null
+  echo "Clave para el iPhone: $(cat "$IA_CLAVE_IPHONE")   (ya está copiada: en un iPhone con tu misma cuenta de Apple se puede pegar)"
+  if [ -n "$(ia_iphone_pid)" ] && ia_servidor_vivo && ! ia_motor_al_dia "$(ia_pid_servidor)"; then
+    echo "  Ojo: el motor de ahora se prendió antes que esta clave; servirá cuando cierres las ventanas con ia."
+  fi
+}
+
+estado() {
+  local g
+  g="$(ia_iphone_pid)"
+  if instalado && [ -n "$g" ]; then
+    if [ -f "$PLIST_FIJO" ]; then echo "Modo iPhone: ACTIVO (vuelve solo al iniciar sesión en la Mac)"
+    else echo "Modo iPhone: ACTIVO (tras reiniciar la Mac hay que repetir «ia-iphone activar»)"; fi
+  elif instalado; then
+    echo "Modo iPhone: activado, pero ahora PARADO (lo paró ia-apagar). Para prenderlo ya: ia-iphone activar"
+  elif [ -n "$g" ]; then
+    echo "Modo iPhone: prendido a mano (no vuelve solo al iniciar sesión)"
+  else
+    echo "Modo iPhone: DESACTIVADO. Para usarla desde el iPhone: ia-iphone activar"
+    return 0
+  fi
+  case "$(ts_estado)" in
+    Running)
+      if ts_sirve_al_motor; then decir_direccion
+      else echo "  Tailscale: con sesión, pero aún no la publica. Repite: ia-iphone activar"; fi ;;
+    "") echo "  Tailscale: no lo encuentro en esta Mac." ;;
+    *)  echo "  Tailscale: sin sesión en esta Mac; el iPhone no la ve. Inicia sesión y repite: ia-iphone activar" ;;
+  esac
+  echo "  Cómo está el motor: ia-estado"
+}
+
+case "${1:-estado}" in
+  activar)    activar ;;
+  desactivar) desactivar ;;
+  clave)      clave ;;
+  estado)     estado ;;
+  *) sed -n '2,5p' "$YO" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

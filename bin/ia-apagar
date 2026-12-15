@@ -1,6 +1,7 @@
 #!/bin/bash
 # ia-apagar  Apaga la IA local a la fuerza y suelta la RAM, aunque haya sesiones abiertas.
 # Para cuando algo se quedó trabado. Lo normal es salir de Aider con /exit.
+# Si el modo iPhone está activo, también lo para (vuelve al iniciar sesión o con ia-iphone activar).
 
 YO="$(readlink -f "${BASH_SOURCE[0]}")"
 RAIZ="$(cd "$(dirname "$YO")/.." && pwd -P)"
@@ -11,6 +12,7 @@ ia_preparar_carpetas
 TOMADO=0
 ia_candado_tomar && TOMADO=1
 
+IPHONE="$(ia_iphone_pid)"
 HABIA=0
 for pid in $(ia_motores_vivos); do
   HABIA=1
@@ -38,3 +40,6 @@ else
   echo "La IA ya estaba apagada."
 fi
 echo "Si había una sesión de Aider abierta, ciérrala con /exit."
+if [ -n "$IPHONE" ]; then
+  echo "El modo iPhone también se paró. Para volver a prenderlo: ia-iphone activar"
+fi
