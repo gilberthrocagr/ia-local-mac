@@ -60,9 +60,11 @@ red privada y cifrada entre tus aparatos.
    el iPhone (app Tailscale del App Store).
 2. **En la Mac, una vez:** `ia-iphone activar`. Deja la IA lista ahora y cada vez que inicies
    sesión en la Mac, y la publica solo en tu red de Tailscale (`tailscale serve`, no `funnel`).
-   La primera vez Tailscale puede pedir que actives HTTPS: abre el enlace que sale y repite.
+   La primera vez Tailscale pide activar Serve: abre el enlace que sale, deja marcado solo
+   «HTTPS certificates» (Funnel abriría a internet) y la orden sigue sola.
 3. **En el iPhone:** abre en Safari la dirección que da `ia-iphone` (algo como
-   `https://tu-mac.tu-red.ts.net`). La primera vez pide la clave: la ves con `ia-iphone clave`
+   `https://tu-mac.tu-red.ts.net`). La primera vez sale «Server Connection Error»: es normal,
+   toca **Enter API Key** y escribe la clave, que ves con `ia-iphone clave`
    (doce letras y números en tres grupos; no es la larga de Aider). Con «Compartir → Añadir a
    pantalla de inicio» queda como una app.
 

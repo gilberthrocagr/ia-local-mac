@@ -133,7 +133,9 @@ publicar_en_tailscale() {
     return 0
   fi
   echo "  Tailscale: la publico en tu red privada (si pide activar HTTPS, abre el enlace que sale)…"
-  if ts serve --bg --yes --https=443 "http://127.0.0.1:$IA_PUERTO" 2>&1 | sed 's/^/    /'; then
+  # Sin tubería: si Tailscale pide activar Serve/HTTPS, su enlace tiene que verse al momento
+  # (se queda esperando hasta que se active).
+  if ts serve --bg --yes --https=443 "http://127.0.0.1:$IA_PUERTO"; then
     ts_sirve_al_motor && return 0
   fi
   echo "  No se pudo publicar en Tailscale. Mira el mensaje de arriba y repite: ia-iphone activar"
