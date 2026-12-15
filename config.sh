@@ -39,8 +39,14 @@ IA_RAM_NECESARIA="${IA_RAM_NECESARIA:-36}"
 # ---------- Desde el iPhone (ia-iphone) ----------
 # La página de chat que trae el motor. El motor sigue escuchando solo en este equipo (IA_HOST);
 # al iPhone le llega por Tailscale («tailscale serve»), nunca por internet abierto. Para hablar
-# pide la clave. Sin herramientas ni proxy: no puede tocar archivos ni llamar a otros sitios.
+# pide la clave. Sin proxy: no llama a otros sitios.
 IA_PAGINA="${IA_PAGINA:-si}"
+# Herramientas que la página puede usar en esta Mac. Las de SOLO LEER: leer un archivo, buscar
+# archivos por nombre, buscar texto dentro de ellos y datos del equipo. Ven todo lo que ve tu
+# usuario (también claves y .env): quien tenga la clave y esté en tu red de Tailscale, también.
+# Las que cambian cosas (write_file, edit_file, exec_shell_command) no se activan.
+# Vacío ("") = sin herramientas: solo chat.
+IA_HERRAMIENTAS="${IA_HERRAMIENTAS-read_file,file_glob_search,grep_search,get_info}"
 # Nombre del servicio de macOS (launchd) que la deja lista al encender la Mac.
 IA_IPHONE_SERVICIO="${IA_IPHONE_SERVICIO:-local.ia-local-mac.iphone}"
 # Mientras el modo iPhone esté activo y la Mac esté enchufada, que no se duerma sola (si se

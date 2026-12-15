@@ -84,10 +84,17 @@ Cómo se porta:
   igual pero no vuelve sola tras reiniciar la Mac: `ia-iphone activar` te dice cómo arreglarlo.
 - `ia-apagar` también la para hasta el próximo inicio de sesión (o `ia-iphone activar`).
   `ia-iphone desactivar` la quita del todo.
+- **Puede leer tu Mac:** si le pides «mira la carpeta X», busca y lee archivos con las
+  herramientas de solo leer (`IA_HERRAMIENTAS` en `config.sh`): leer un archivo, buscar por
+  nombre, buscar texto y datos del equipo. No puede escribir, borrar ni ejecutar nada. Antes de
+  usar cada una, la página pregunta («Allow once» / «Deny»; en la flechita, «Always allow»).
+  Si dejas la ruta vacía, parte de tu carpeta personal.
+- **Documentos, Escritorio y Descargas** los protege macOS: la primera vez sale un aviso en la
+  Mac pidiendo permiso. Hasta que lo aceptes ahí, no los puede leer.
 - **Seguridad:** el motor sigue escuchando solo en `127.0.0.1`; al iPhone le llega por
-  Tailscale. La página se abre sin clave, pero hablar con el modelo la pide. La página no tiene
-  herramientas: no puede tocar archivos ni ejecutar nada en la Mac. Ojo: la ve cualquier
-  aparato de tu red de Tailscale (con la clave).
+  Tailscale. La página se abre sin clave, pero hablar con el modelo la pide. Ojo: con la clave,
+  cualquier aparato de tu red de Tailscale puede leer lo que lee tu usuario (también claves y
+  `.env`). Para dejarla solo como chat: `IA_HERRAMIENTAS=""` en `config.sh` y `ia-iphone activar`.
 - Piensa antes de responder: en la página se elige cuánto (o nada, para respuestas rápidas).
 
 ## La RAM

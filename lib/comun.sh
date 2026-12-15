@@ -155,11 +155,15 @@ ia_servidor_arrancar() {
          --api-key-file "$IA_CLAVES_MOTOR"
          --cors-origins "http://$IA_HOST:$IA_PUERTO"
          --sleep-idle-seconds "$IA_REPOSO_SEGUNDOS" )
-  # La página de chat (para el iPhone, ver ia-iphone). Sin herramientas ni proxy (arriba).
+  # La página de chat (para el iPhone, ver ia-iphone). Sin proxy (arriba). Herramientas: solo
+  # las de IA_HERRAMIENTAS (config.sh), las de leer.
   if [ "$IA_PAGINA" = "si" ]; then
     args=( "${args[@]}" --webui )
   else
     args=( "${args[@]}" --no-webui )
+  fi
+  if [ -n "$IA_HERRAMIENTAS" ]; then
+    args=( "${args[@]}" --tools "$IA_HERRAMIENTAS" )
   fi
   if [ "$IA_MTP" = "si" ]; then
     args=( "${args[@]}" --spec-type draft-mtp --spec-draft-n-max "$IA_MTP_N" )
@@ -175,10 +179,15 @@ ia_servidor_arrancar() {
   # set -m: grupo de procesos propio, para que un Ctrl+C en Aider (que es para cortar una
   # respuesta) no le llegue al motor. nohup: que cerrar la Terminal no lo mate de golpe;
   # lo apagan terminar() o el vigía.
+  # Arranca desde tu carpeta personal: las herramientas de leer parten de ahí si no se les
+  # da otra carpeta. Todo lo demás va con rutas completas.
+  local antes="$PWD"
+  cd "$HOME" 2>/dev/null || true
   set -m
   nohup "$IA_MOTOR" "${args[@]}" >> "$IA_LOGS/servidor.log" 2>&1 < /dev/null &
   pid=$!
   set +m
+  cd "$antes" 2>/dev/null || true
   echo "$pid" > "$IA_PID_SERVIDOR"
   echo "$IA_PUERTO" > "$IA_PUERTO_SERVIDOR"
   ia_vigia_lanzar "$pid"
@@ -283,11 +292,16 @@ ia_iphone_pid() {
   ia_marca_viva "$m" && echo "${m%%|*}"
 }
 
-# ¿El motor $1 arrancó con la página de chat y las dos claves? (uno de antes del modo iPhone, no)
+# ¿El motor $1 arrancó con la página, las dos claves y las herramientas de config.sh? (uno de antes, no)
 ia_motor_al_dia() {
   local cmd
   cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
   case "$cmd" in *--webui*"$IA_CLAVES_MOTOR"*|*"$IA_CLAVES_MOTOR"*--webui*) ;; *) return 1 ;; esac
+  if [ -n "$IA_HERRAMIENTAS" ]; then
+    case "$cmd" in *"--tools $IA_HERRAMIENTAS"*) ;; *) return 1 ;; esac
+  else
+    case "$cmd" in *"--tools "*) return 1 ;; esac
+  fi
   [ -s "$IA_CLAVE_IPHONE" ] || return 0
   /usr/bin/grep -qxF "$(cat "$IA_CLAVE_IPHONE")" "$IA_CLAVES_MOTOR" 2>/dev/null
 }

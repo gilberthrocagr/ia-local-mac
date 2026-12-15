@@ -92,9 +92,9 @@ while :; do
     fi
     AHORA=$(date +%s)
     if ia_servidor_vivo && ! ia_motor_al_dia "$(ia_pid_servidor)" && [ "$(ia_sesiones_de_aider)" -eq 0 ]; then
-      # Un motor prendido antes del modo iPhone (sin página o sin la clave corta) y que
+      # Un motor prendido con otros ajustes (sin página, sin la clave corta, otras herramientas) y que
       # ninguna ventana de Aider usa: se cambia por uno al día.
-      log "el motor $(ia_pid_servidor) no tiene la página o la clave del iPhone: lo cambio"
+      log "el motor $(ia_pid_servidor) no está al día (página, claves o herramientas): lo cambio"
       ia_servidor_parar
       PRENDIDO_EN=0
     fi
