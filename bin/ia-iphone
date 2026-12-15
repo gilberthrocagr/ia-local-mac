@@ -45,7 +45,7 @@ ts() {
   return 127
 }
 
-# La dirección de la Mac en Tailscale (ej.: gilberths-macbook-pro.tail1234.ts.net), si hay sesión.
+# La dirección de la Mac en Tailscale (ej.: tu-mac.tail1234.ts.net), si hay sesión.
 ts_nombre() {
   ts status --json 2>/dev/null | python3 -c '
 import json, sys
