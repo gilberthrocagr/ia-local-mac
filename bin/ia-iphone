@@ -3,6 +3,8 @@
 # ia-iphone activar     Deja la IA lista para el iPhone: ahora y cada vez que inicies sesión en la Mac.
 # ia-iphone desactivar  La quita: el motor vuelve a prenderse solo con ia / ia-profundo.
 # ia-iphone clave       Enseña la clave corta para escribirla en el iPhone (y la copia).
+# ia-iphone aqui        Como activar, pero la prende desde esta ventana (Terminal): así puede entrar
+#                       en Documentos, Escritorio y Descargas si este programa tiene ese permiso.
 #
 # Cómo llega al iPhone: por Tailscale («tailscale serve»), una red privada entre tus aparatos.
 # Nada pasa por internet abierto ni por otra empresa de IA. Detalles en el README.
@@ -203,6 +205,38 @@ desactivar() {
   return 0
 }
 
+# La prende desde el programa que la llama (la Terminal, por ejemplo) y no con launchd. macOS
+# deja que lo que se abre desde un programa entre donde ese programa ya tiene permiso
+# (Documentos, Escritorio, Descargas). Con launchd el motor no tiene ese permiso y macOS lo pide
+# con un aviso en la pantalla de la Mac. Dura hasta reiniciar la Mac o hasta ia-apagar.
+aqui() {
+  local g
+  ia_preparar_carpetas
+  ia_comprobar_instalacion || exit 1
+  ia_clave_iphone_crear || { echo "No pude crear la clave del iPhone ($IA_CLAVE_IPHONE)."; exit 1; }
+  if servicio_cargado; then
+    launchctl bootout "$DOMINIO/$IA_IPHONE_SERVICIO" 2>/dev/null
+    for _ in $(seq 1 40); do servicio_cargado || break; sleep 0.25; done
+  fi
+  g="$(ia_iphone_pid)"
+  if [ -n "$g" ]; then
+    kill -TERM "$g" 2>/dev/null
+    for _ in $(seq 1 60); do [ -z "$(ia_iphone_pid)" ] && break; sleep 0.5; done
+  fi
+  ia_rotar_log "$IA_LOGS/iphone.log"
+  set -m
+  nohup /bin/bash "$RAIZ/lib/iphone.sh" >> "$IA_LOGS/iphone.log" 2>&1 < /dev/null &
+  set +m
+  for _ in $(seq 1 40); do [ -n "$(ia_iphone_pid)" ] && break; sleep 0.25; done
+  if [ -z "$(ia_iphone_pid)" ]; then
+    echo "No arrancó. Mira $IA_LOGS/iphone.log"
+    exit 1
+  fi
+  echo "Modo iPhone ACTIVO desde esta ventana: entra donde este programa tenga permiso."
+  echo "  Dura hasta reiniciar la Mac o hasta ia-apagar (cerrar esta ventana no la apaga)."
+  publicar_en_tailscale && decir_direccion
+}
+
 clave() {
   ia_clave_iphone_crear || { echo "No pude crear la clave del iPhone."; exit 1; }
   printf '%s' "$(cat "$IA_CLAVE_IPHONE")" | pbcopy 2>/dev/null
@@ -240,6 +274,7 @@ case "${1:-estado}" in
   activar)    activar ;;
   desactivar) desactivar ;;
   clave)      clave ;;
+  aqui)       aqui ;;
   estado)     estado ;;
-  *) sed -n '2,5p' "$YO" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  *) sed -n '2,7p' "$YO" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

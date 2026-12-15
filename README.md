@@ -33,7 +33,7 @@ cambia tus archivos. Para salir: `/exit`.
 | `ia-profundo` | Problemas difíciles: piensa a fondo antes de responder. Puede tardar varios minutos. |
 | `ia-estado` | Dice si está prendida, cuánta RAM ocupa y cuántas ventanas la usan. |
 | `ia-apagar` | La apaga a la fuerza si algo se quedó trabado. |
-| `ia-iphone` | Para usarla desde el iPhone: `activar`, `desactivar`, `clave`. Ver abajo. |
+| `ia-iphone` | Para usarla desde el iPhone: `activar`, `aqui`, `desactivar`, `clave`. Ver abajo. |
 
 Lo que pongas después de `ia` va a Aider. Por ejemplo `ia tarifa.py` abre Aider con ese
 archivo ya añadido. Dentro de Aider: `/add archivo` añade uno, `/run pytest` ejecuta algo y
@@ -84,17 +84,21 @@ Cómo se porta:
   igual pero no vuelve sola tras reiniciar la Mac: `ia-iphone activar` te dice cómo arreglarlo.
 - `ia-apagar` también la para hasta el próximo inicio de sesión (o `ia-iphone activar`).
   `ia-iphone desactivar` la quita del todo.
-- **Puede leer tu Mac:** si le pides «mira la carpeta X», busca y lee archivos con las
-  herramientas de solo leer (`IA_HERRAMIENTAS` en `config.sh`): leer un archivo, buscar por
-  nombre, buscar texto y datos del equipo. No puede escribir, borrar ni ejecutar nada. Antes de
-  usar cada una, la página pregunta («Allow once» / «Deny»; en la flechita, «Always allow»).
-  Si dejas la ruta vacía, parte de tu carpeta personal.
-- **Documentos, Escritorio y Descargas** los protege macOS: la primera vez sale un aviso en la
-  Mac pidiendo permiso. Hasta que lo aceptes ahí, no los puede leer.
+- **Puede hacer todo en tu Mac:** si le pides «mira la carpeta X» o «arregla este archivo», usa
+  las herramientas del motor (`IA_HERRAMIENTAS="all"` en `config.sh`): leer, buscar, escribir,
+  editar y ejecutar comandos (también borrar), con los permisos de tu usuario. Antes de usar
+  cada una, la página pregunta: «Allow once», «Deny» o, en la flechita, «Always allow all tools
+  from Server Tools» (ya no vuelve a preguntar en ese navegador). Parte de tu carpeta personal.
+  Para dejarla solo leyendo: `IA_HERRAMIENTAS="read_file,file_glob_search,grep_search,get_info"`.
+- **Documentos, Escritorio y Descargas** los protege macOS. Prendida con `ia-iphone activar`
+  (launchd) no entra: macOS pide permiso con un aviso en la pantalla de la Mac. Con
+  `ia-iphone aqui` desde la Terminal entra donde la Terminal tenga permiso. Dura hasta reiniciar
+  la Mac o hasta `ia-apagar`.
 - **Seguridad:** el motor sigue escuchando solo en `127.0.0.1`; al iPhone le llega por
   Tailscale. La página se abre sin clave, pero hablar con el modelo la pide. Ojo: con la clave,
-  cualquier aparato de tu red de Tailscale puede leer lo que lee tu usuario (también claves y
-  `.env`). Para dejarla solo como chat: `IA_HERRAMIENTAS=""` en `config.sh` y `ia-iphone activar`.
+  cualquier aparato de tu red de Tailscale puede hacer en la Mac lo que puede tu usuario (leer
+  claves y `.env`, borrar, ejecutar). Cuida la clave. Para dejarla solo como chat:
+  `IA_HERRAMIENTAS=""` en `config.sh` y `ia-iphone activar`.
 - Piensa antes de responder: en la página se elige cuánto (o nada, para respuestas rápidas).
 
 ## La RAM

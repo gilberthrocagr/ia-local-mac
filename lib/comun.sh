@@ -155,8 +155,8 @@ ia_servidor_arrancar() {
          --api-key-file "$IA_CLAVES_MOTOR"
          --cors-origins "http://$IA_HOST:$IA_PUERTO"
          --sleep-idle-seconds "$IA_REPOSO_SEGUNDOS" )
-  # La página de chat (para el iPhone, ver ia-iphone). Sin proxy (arriba). Herramientas: solo
-  # las de IA_HERRAMIENTAS (config.sh), las de leer.
+  # La página de chat (para el iPhone, ver ia-iphone). Sin proxy (arriba). Herramientas: las de
+  # IA_HERRAMIENTAS (config.sh).
   if [ "$IA_PAGINA" = "si" ]; then
     args=( "${args[@]}" --webui )
   else

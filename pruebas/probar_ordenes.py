@@ -637,19 +637,20 @@ def p_iphone():
         corta = (RAIZ / "estado" / "clave-iphone").read_text().strip()
         con_corta = http("/v1/models", clave=corta)[0]
         pagina = http("/", clave=None, cabeceras={"Accept-Encoding": "gzip"})[0]
-        # Herramientas: solo las de leer (config.sh); escribir no existe.
+        # Herramientas: todas (config.sh): leer, buscar, escribir, editar y ejecutar.
         _, _, lista_h = http("/tools", clave=corta)
         try:
             nombres = sorted(t["tool"] for t in json.loads(lista_h))
         except Exception:  # noqa: BLE001
             nombres = []
-        solo_leer = nombres == sorted(["read_file", "file_glob_search", "grep_search", "get_info"])
+        todas = {"read_file", "write_file", "edit_file", "exec_shell_command"} <= set(nombres)
         lee = http("/tools", clave=corta, metodo="POST", cuerpo={
             "tool": "read_file", "params": {"path": str(RAIZ / "README.md"), "end_line": 1}})
         lee = lee[0] == 200 and "IA local" in lee[2]
         escribe = http("/tools", clave=corta, metodo="POST", cuerpo={
-            "tool": "write_file", "params": {"path": str(CARPETA / "no.txt"), "content": "x"}})[0]
-        sin_escribir = escribe != 200 and not (CARPETA / "no.txt").exists()
+            "tool": "write_file", "params": {"path": str(CARPETA / "si.txt"), "content": "hola"}})[0]
+        escribe = escribe == 200 and (CARPETA / "si.txt").exists() \
+            and (CARPETA / "si.txt").read_text() == "hola"
         _, est = orden("ia-estado")
         activo = "Modo iPhone: activo" in est
         # El motor se cae: el guardián lo vuelve a prender (la primera vez espera 30 s).
@@ -676,11 +677,11 @@ def p_iphone():
     finally:
         if g.poll() is None:
             g.terminate()
-    ok = lista and con_corta == 200 and pagina == 200 and solo_leer and lee and sin_escribir \
+    ok = lista and con_corta == 200 and pagina == 200 and todas and lee and escribe \
         and activo and vuelve and duerme \
         and contesta and abre and mismo and sigue and fin
-    return ok, (f"lista {lista}; clave corta {con_corta}; página {pagina}; herramientas solo de leer "
-                f"{solo_leer}, lee {lee}, no escribe {sin_escribir}; ia-estado lo dice {activo}; "
+    return ok, (f"lista {lista}; clave corta {con_corta}; página {pagina}; todas las herramientas "
+                f"{todas}, lee {lee}, escribe {escribe}; ia-estado lo dice {activo}; "
                 f"se cae y vuelve {vuelve}; suelta la RAM {duerme}; despierta y contesta {contesta}; "
                 f"ia comparte el motor {mismo} y al salir sigue para el iPhone {sigue}; "
                 f"ia-apagar apaga todo {fin}")
