@@ -11,6 +11,7 @@ import gzip
 import http.client
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -34,7 +35,14 @@ CODIGO = (b'var x=1;class MT{}const fn={conversations:"conversations"};'
           b'class dcr{async reload(){this.groups=await 1}}const df=new dcr;'
           b'class ecr{isChatLoadingInternal(e){return!1}}const Cn=new ecr;'
           b'async function lee(d,h,p){const $=await Yn.resumeStream(d,h,p).catch(()=>null);return $}'
-          b'function junta(l){const d=l.content??"",h=l.reasoningContent??"",f=d.length>0,p=1;return f}')
+          b'function junta(l){const d=l.content??"",h=l.reasoningContent??"",f=d.length>0,p=1;return f}'
+          # cómo lee la página una respuesta que llega de a poco (lo mismo que el código de verdad)
+          b'async function leer(e){let g=e,E=Date.now(),I=!1,S=!0;const d="c",f=null,i=null,lb={LOST:1},k$t=3e3;'
+          b'const P=()=>{if(!(typeof document>"u")){if(document.visibilityState==="hidden"){d&&Yn.flushStreamState(d);return}'
+          b'I||d&&Date.now()-E>k$t&&g.cancel().catch(()=>{})}},q=()=>{};'
+          b'typeof document<"u"&&(document.addEventListener("visibilitychange",P),window.addEventListener("pagehide",q));'
+          b'try{for(;;){if(!S){f?.(lb.LOST),i?.(new Error("Stream resume produced no new bytes, giving up"));break}break}}'
+          b'finally{typeof document<"u"&&(document.removeEventListener("visibilitychange",P),window.removeEventListener("pagehide",q));}}')
 SW = (b'define(["./workbox-1"],function(e){e.precacheAndRoute([{url:"./",revision:"aaaa1111"},'
       b'{url:"_app/immutable/bundle.PRUEBA1.js",revision:null}],{})});')
 
@@ -205,7 +213,7 @@ def main():
     motor.handle_error = lambda *a: None   # la desconexión a propósito no es un fallo
     threading.Thread(target=motor.serve_forever, daemon=True).start()
     env = dict(os.environ, IA_RAIZ=str(RAIZ), IA_ESTADO=estado, IA_PUERTO=str(pm), IA_PUERTO_PAGINA=str(pp),
-               IA_CHATS_ESPERA="3")
+               IA_CHATS_ESPERA="3", IA_AVANCE_SEGUNDOS="0.3")
     log = open(os.path.join(tmp, "pagina.log"), "w")
     pagina = subprocess.Popen(["/usr/bin/python3", "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
     try:
@@ -231,6 +239,17 @@ def main():
                'f=!1,p=1' in js and 'f=d.length>0' not in js)
         prueba("código: al volver a la página, reintenta traer la respuesta cortada",
                "for(let __iaN=0;__iaN<8;__iaN++)" in js and "const $=await Yn.resumeStream" not in js and "$=await Yn.resumeStream(d,h,p)" in js)
+        prueba("código: si al volver la respuesta no trae nada, reintenta en vez de rendirse",
+               "globalThis.__iaSinNada" in js and "if(++__iaC.x>6)" in js and "await new Promise(__iaR=>setTimeout(__iaR,1500))" in js)
+        prueba("código: si la conexión se queda muda 12 s, la corta y la retoma",
+               "const __iaVigia=setInterval(()=>{document.visibilityState===\"visible\"&&!I&&d&&Date.now()-E>12e3&&g.cancel()" in js
+               and "finally{clearInterval(__iaVigia);" in js)
+        if shutil.which("node"):
+            ruta_js = os.path.join(tmp, "codigo.mjs")
+            with open(ruta_js, "w", encoding="utf-8") as f:
+                f.write(js)
+            chequeo = subprocess.run(["node", "--check", ruta_js], capture_output=True, text=True)
+            prueba("código: con los cambios sigue siendo JavaScript válido", chequeo.returncode == 0, chequeo.stderr[-200:])
         st, sw = pedir(pp, "GET", "/sw.js", clave=None)
         sw = sw.decode()
         prueba("sw.js: se pone solo y recarga las páginas viejas", sw.startswith('self.addEventListener("install"') and "navigate" in sw)
@@ -407,6 +426,60 @@ def main():
         prueba("trabajo: «parar» en la página para el trabajo en la Mac",
                st == 200 and r and r[0]["is_done"] and time.time() - t0 < 3 and "Lo paraste" in texto_de(leer_sse(datos3)[0]),
                "%.1f s" % (time.time() - t0))
+
+        # lo que lleva el trabajo queda en el chat (para la página que no lo está mirando en vivo)
+        st, e = pedir(pp, "GET", "/ia-chats/estado")
+        base = json.loads(e)["base"]
+        seq0 = json.loads(e)["seq"]
+        msj = {"id": "m-t5", "convId": "chat-t5", "type": "text", "timestamp": int(time.time() * 1000),
+               "role": "assistant", "content": "", "parent": "u-t5", "children": [], "toolCalls": "", "model": "falso"}
+        pedir(pp, "POST", "/ia-chats/subir", {"base": base, "equipo": "iphone", "cambios": [
+            {"tipo": "m", "id": "m-t5", "huella": "h-vacio", "borrado": 0, "datos": msj}]})
+        s = socket.create_connection(("127.0.0.1", pp))
+        s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + CLAVE.encode() +
+                  b"\r\nX-Conversation-Id: chat-t5\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(cuerpo), cuerpo))
+        s.recv(300)
+        s.close()      # la página se fue (Safari en segundo plano)
+
+        def mensaje_en_la_mac():
+            r = json.loads(pedir(pp, "GET", "/ia-chats/bajar?desde=%d&equipo=iphone" % seq0)[1])
+            x = [c for c in r["cambios"] if c["id"] == "m-t5" and "datos" in c]
+            return x[-1] if x else None
+
+        time.sleep(2)
+        a_medias = mensaje_en_la_mac()
+        en_marcha = json.loads(pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t5"]})[1])[0]["is_done"] is False
+        prueba("avance: mientras trabaja, lo que lleva ya está en el chat",
+               en_marcha and a_medias and "Ejecuta" in a_medias["datos"]["content"] and "Listo" not in a_medias["datos"]["content"]
+               and a_medias["datos"].get("reasoningContent") == "voy a mirar")
+        time.sleep(4)
+        st, datos5 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t5&from=0")
+        objs5, _ = leer_sse(datos5)
+        final = mensaje_en_la_mac()
+        prueba("avance: al terminar, la respuesta entera queda en el chat (igual a la de la página)",
+               final and final["datos"]["content"] == texto_de(objs5) and "Listo: hola-desde-la-mac" in texto_de(objs5)
+               and final["datos"]["reasoningContent"] == texto_de(objs5, "reasoning_content")
+               and final["datos"]["model"] == "falso" and list(final["datos"])[:5] == list(msj)[:5])
+        if shutil.which("node") and final:
+            fuente = open(RAIZ / "lib" / "ia-chats.js", encoding="utf-8").read()
+            funcion = fuente[fuente.index("  function huellaYTam(obj) {"):fuente.index("  // ---------------------------------------------------------------- hablar con la Mac")]
+            h = subprocess.run(["node", "-e", funcion + "process.stdout.write(huellaYTam(JSON.parse(process.argv[1]))[0])",
+                                json.dumps(final["datos"], ensure_ascii=False)], capture_output=True, text=True).stdout
+            prueba("avance: la huella de la Mac es la misma que calcula la página", h == final["huella"], "%s / %s" % (h, final["huella"]))
+        trozo_pagina = dict(final["datos"], content=final["datos"]["content"][:12]) if final else msj
+        pedir(pp, "POST", "/ia-chats/subir", {"base": base, "equipo": "iphone", "cambios": [
+            {"tipo": "m", "id": "m-t5", "huella": "h-trozo", "borrado": 0, "datos": trozo_pagina}]})
+        time.sleep(1)
+        otra_vez = mensaje_en_la_mac()
+        prueba("avance: si la página guarda encima solo un trozo, la Mac vuelve a poner la entera",
+               otra_vez and final and otra_vez["datos"]["content"] == final["datos"]["content"])
+        a_mano = dict(final["datos"], content="Esto lo escribí yo") if final else msj
+        pedir(pp, "POST", "/ia-chats/subir", {"base": base, "equipo": "iphone", "cambios": [
+            {"tipo": "m", "id": "m-t5", "huella": "h-mano", "borrado": 0, "datos": a_mano}]})
+        time.sleep(1)
+        fila = sqlite3.connect(os.path.join(estado, "chats", "chats.sqlite")).execute(
+            "SELECT datos FROM registros WHERE tipo='m' AND id='m-t5'").fetchone()
+        prueba("avance: lo que cambias a mano no se pisa", fila and json.loads(fila[0])["content"] == "Esto lo escribí yo")
 
         # sin herramientas o sin chat: pasa al motor como antes
         antes = len(PEDIDOS)

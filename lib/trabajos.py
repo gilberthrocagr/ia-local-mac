@@ -169,6 +169,8 @@ class Trabajo:
         self.cancelado = threading.Event()
         self.conexion = None
         self.contenido = []      # lo que la página va juntando como texto de la respuesta
+        self.razonamiento = []   # y como lo que piensa la IA («Reasoning»)
+        self.mensaje = None      # el mensaje de la página donde va la respuesta (si ya llegó a la Mac)
         self.nuevos = []         # los mensajes de verdad (con las órdenes) que agregó el trabajo
         self.ordenes = 0
         self.razono = False
@@ -320,6 +322,7 @@ class Trabajo:
                         delta["reasoning_content"] = "\n\n" + delta["reasoning_content"]
                     primero_pensado = False
                     self.razono = True
+                    self.razonamiento.append(delta["reasoning_content"])
                 hay_texto = any(delta.get(k) for k in ("content", "reasoning_content"))
                 fin = ch.get("finish_reason")
                 if fin:

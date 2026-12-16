@@ -134,6 +134,9 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 - El botón de parar de la página también para el trabajo en la Mac. Un mensaje nuevo en el
   mismo chat para el trabajo anterior.
 - En el siguiente mensaje, la IA ve lo que hizo con sus órdenes y resultados completos.
+- Lo ves en vivo: al volver a Safari, la página se vuelve a conectar sola en unos segundos.
+  Además, la Mac guarda en el chat lo que lleva cada 3 s: si abres la página después, o desde
+  otro equipo, ves hasta donde llegó, y al terminar, la respuesta entera.
 - Mientras trabaja, la Mac no se duerme sola (también con batería). Con la tapa cerrada, sí:
   déjala abierta.
 - Cómo: `lib/trabajos.py`, lo arranca `lib/pagina.py`. Para que lo dirija la página, como antes:

@@ -94,6 +94,37 @@ def autorizado(cabeceras):
 
 # ---------------------------------------------------------------- base de los chats
 
+def _imul(a, b):
+    return (a * b) & 0xFFFFFFFF
+
+
+def huella_registro(obj):
+    """La misma huella que calcula ia-chats.js (huellaYTam): cyrb53 del JSON y su largo. Así un
+    registro que escribe la Mac no vuelve de la página como si ella lo hubiera cambiado."""
+    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    u = s.encode("utf-16-le", "surrogatepass")
+    h1, h2 = 0xDEADBEEF, 0x41C6CE57
+    for i in range(0, len(u), 2):
+        ch = u[i] | (u[i + 1] << 8)
+        h1 = _imul(h1 ^ ch, 2654435761)
+        h2 = _imul(h2 ^ ch, 1597334677)
+    h1 = _imul(h1 ^ (h1 >> 16), 2246822507) ^ _imul(h2 ^ (h2 >> 13), 3266489909)
+    h2 = _imul(h2 ^ (h2 >> 16), 2246822507) ^ _imul(h1 ^ (h1 >> 13), 3266489909)
+    n, largo, d = len(u) // 2, "", "0123456789abcdefghijklmnopqrstuvwxyz"
+    while True:
+        n, r = divmod(n, 36)
+        largo = d[r] + largo
+        if not n:
+            break
+    return "%08x%08x.%s" % (h2, h1, largo)
+
+
+def es_trozo(antes, ahora):
+    """¿«antes» es el principio de «ahora» (o está vacío)? Sin contar espacios de las puntas."""
+    a = (antes or "").strip()
+    return not a or (ahora or "").strip().startswith(a)
+
+
 class Base:
     """Un registro por conversación (c), mensaje (m) o grupo (g), con una huella de su contenido y
     el número de cambio (seq) en que llegó. Los equipos piden «lo que cambió desde el número N»."""
@@ -141,6 +172,43 @@ class Base:
         with self.candado:
             fila = self.c.execute("SELECT mensajes FROM trabajos WHERE huella=?", (self.huella_texto(texto),)).fetchone()
         return json.loads(fila[0]) if fila else None
+
+    def mensaje_de_respuesta(self, conv, empezo):
+        """El mensaje de la IA que creó la página justo antes de pedir la respuesta (o None)."""
+        with self.candado:
+            fila = self.c.execute(
+                "SELECT id FROM registros WHERE tipo='m' AND borrado=0"
+                " AND json_extract(datos, '$.convId')=? AND json_extract(datos, '$.role')='assistant'"
+                " AND json_extract(datos, '$.timestamp') BETWEEN ? AND ?"
+                " ORDER BY json_extract(datos, '$.timestamp') DESC LIMIT 1",
+                (conv, (empezo - 120) * 1000, (empezo + 10) * 1000)).fetchone()
+        return fila[0] if fila else None
+
+    def poner_respuesta(self, mid, contenido, razonamiento):
+        """Deja en ese mensaje lo que lleva el trabajo, si lo que tiene es solo un trozo (o nada): así
+        no se pisa lo que cambiaste a mano. Los equipos lo traen como cualquier cambio. ¿Cambió algo?"""
+        with self.cambio:
+            fila = self.c.execute("SELECT datos FROM registros WHERE tipo='m' AND id=? AND borrado=0",
+                                  (mid,)).fetchone()
+            if not fila or not fila[0]:
+                return False
+            datos = json.loads(fila[0])
+            antes_c = datos.get("content") if isinstance(datos.get("content"), str) else ""
+            antes_r = datos.get("reasoningContent") if isinstance(datos.get("reasoningContent"), str) else ""
+            con_r = bool(razonamiento) or "reasoningContent" in datos
+            if antes_c == contenido and (not con_r or antes_r == razonamiento):
+                return False
+            if not es_trozo(antes_c, contenido) or not es_trozo(antes_r, razonamiento):
+                return False
+            datos["content"] = contenido
+            if con_r:
+                datos["reasoningContent"] = razonamiento
+            self.seq += 1
+            self.c.execute("UPDATE registros SET datos=?, huella=?, seq=?, cambiado=?, equipo=? WHERE tipo='m' AND id=?",
+                           (json.dumps(datos, ensure_ascii=True, separators=(",", ":")), huella_registro(datos),
+                            self.seq, time.time(), "mac", mid))
+            self.cambio.notify_all()
+            return True
 
     def carpeta_del_chat(self, conv):
         """La carpeta de trabajo que eligió ese chat en la página (si la tiene)."""
@@ -332,6 +400,52 @@ def retomar_sin_repetir(js):
     return js[:m.start()] + nuevo + js[m.end():]
 
 
+# Al volver a Safari, si la respuesta retomada se corta otra vez antes de traer algo (la red del iPhone
+# aún no está lista), la página se rinde y la deja a medias. Ahora lo vuelve a intentar unas veces.
+SIN_NADA = re.compile(r'if\(!([\w$]+)\)\{([\w$]+)\?\.\(([\w$]+)\.LOST\),([\w$]+)\?\.\(new Error\('
+                      r'"Stream resume produced no new bytes, giving up"\)\);break\}')
+
+
+def no_rendirse(js):
+    ms = list(SIN_NADA.finditer(js))
+    if len(ms) != 1:
+        log("AVISO: no encuentro dónde la página se rinde al retomar (%d sitios): se queda como viene" % len(ms))
+        return js
+    m = ms[0]
+    s, f, lb, i = m.groups()
+    nuevo = ("{const __iaC=globalThis.__iaSinNada||(globalThis.__iaSinNada={x:0});"
+             "if(!%(s)s){if(++__iaC.x>6){__iaC.x=0;%(f)s?.(%(lb)s.LOST),%(i)s?.(new Error("
+             "\"Stream resume produced no new bytes, giving up\"));break}"
+             "await new Promise(__iaR=>setTimeout(__iaR,1500))}else __iaC.x=0}"
+             % {"s": s, "f": f, "lb": lb, "i": i})
+    return js[:m.start()] + nuevo + js[m.end():]
+
+
+# Si la conexión se queda muda sin cerrarse (pasa al volver a Safari), la página espera para siempre.
+# Las respuestas mandan algo cada segundo: con 12 s sin nada, se corta y se retoma.
+ESCUCHA = re.compile(r'typeof document<"u"&&\(document\.addEventListener\("visibilitychange",([\w$]+)\),'
+                     r'window\.addEventListener\("pagehide",([\w$]+)\)\);')
+QUITA = re.compile(r'finally\{typeof document<"u"&&\(document\.removeEventListener\("visibilitychange",([\w$]+)\),'
+                   r'window\.removeEventListener\("pagehide",([\w$]+)\)\);')
+AL_VOLVER = re.compile(r'([\w$]+)=\(\)=>\{if\(!\(typeof document>"u"\)\)\{if\(document\.visibilityState==="hidden"\)'
+                       r'\{([\w$]+)&&[\w$]+\.flushStreamState\(\2\);return\}([\w$]+)\|\|\2&&Date\.now\(\)-([\w$]+)>'
+                       r'[\w$]+&&([\w$]+)\.cancel\(\)\.catch\(\(\)=>\{\}\)\}\}')
+
+
+def vigia_de_lectura(js):
+    a, b, c = list(ESCUCHA.finditer(js)), list(QUITA.finditer(js)), list(AL_VOLVER.finditer(js))
+    if len(a) != 1 or len(b) != 1 or len(c) != 1 or a[0].start() > b[0].start():
+        log("AVISO: no encuentro dónde la página lee la respuesta (%d, %d, %d): se queda como viene"
+            % (len(a), len(b), len(c)))
+        return js
+    _, conv, listo, ultimo, lector = c[0].groups()
+    vigia = ("const __iaVigia=setInterval(()=>{document.visibilityState===\"visible\"&&!%(l)s&&%(d)s&&"
+             "Date.now()-%(e)s>12e3&&%(g)s.cancel().catch(()=>{})},4e3);"
+             % {"l": listo, "d": conv, "e": ultimo, "g": lector})
+    js = js[:b[0].start()] + "finally{clearInterval(__iaVigia);" + js[b[0].start() + len("finally{"):]
+    return js[:a[0].end()] + vigia + js[a[0].end():]
+
+
 def desplegar(pedido):
     """Cambia cada respuesta de un trabajo de la Mac por los mensajes de verdad, con sus órdenes."""
     mensajes = pedido.get("messages")
@@ -390,7 +504,7 @@ def parchear_codigo(js):
     js = exponer(js, buscar_clase(js, "async loadConversations(){"), "conv")
     js = exponer(js, buscar_clase(js, "async reload(){this.groups=await"), "grupos")
     js = exponer(js, buscar_clase(js, "isChatLoadingInternal(e){"), "chat")
-    return retomar_sin_repetir(reanudar_con_paciencia(js))
+    return vigia_de_lectura(no_rendirse(retomar_sin_repetir(reanudar_con_paciencia(js))))
 
 
 class Pagina:
@@ -740,7 +854,7 @@ class Manejador(BaseHTTPRequestHandler):
                 viejo.cond.wait_for(lambda: viejo.listo, 15)
         log("chat %s…: la Mac empieza a trabajar" % conv[:8])
         t.empezar()
-        self.seguir_trabajo(t, 0)
+        self.seguir_trabajo(t, -1)   # el pedido mismo: sin aviso
 
     def seguir_trabajo(self, t, desde):
         """Manda a la página lo que el trabajo lleva desde el byte «desde» y lo que vaya saliendo."""
@@ -751,17 +865,24 @@ class Manejador(BaseHTTPRequestHandler):
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
         pos = max(0, desde)
-        while True:
-            with t.cond:
-                t.cond.wait_for(lambda: len(t.buf) > pos or t.listo, 15)
-                trozo = bytes(t.buf[pos:]) if len(t.buf) > pos else b""
-                listo = t.listo
-            if trozo:
-                self.wfile.write(b"%x\r\n%s\r\n" % (len(trozo), trozo))
-                pos += len(trozo)
-            elif listo:
-                self.wfile.write(b"0\r\n\r\n")
-                return
+        if desde >= 0:
+            log("chat %s…: la página mira el trabajo (desde el byte %d de %d)" % (t.conv[:8], desde, len(t.buf)))
+        try:
+            while True:
+                with t.cond:
+                    t.cond.wait_for(lambda: len(t.buf) > pos or t.listo, 15)
+                    trozo = bytes(t.buf[pos:]) if len(t.buf) > pos else b""
+                    listo = t.listo
+                if trozo:
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(trozo), trozo))
+                    pos += len(trozo)
+                elif listo:
+                    self.wfile.write(b"0\r\n\r\n")
+                    return
+        except (ConnectionResetError, BrokenPipeError, socket.timeout):
+            if not t.listo:
+                log("chat %s…: la página dejó de mirar el trabajo (sigue en la Mac)" % t.conv[:8])
+            raise
 
     def retomar_trabajo(self, t):
         if not autorizado(self.headers):
@@ -855,6 +976,34 @@ def trabajo_terminado(t):
     texto = "".join(t.contenido)
     if t.ordenes and texto.strip():
         BASE.guardar_trabajo(t.conv, texto, t.nuevos)
+    poner_avance(t)
+
+
+AVANCE_SEGUNDOS = float(os.environ.get("IA_AVANCE_SEGUNDOS") or 3)
+
+
+def poner_avance(t):
+    """Lo que lleva el trabajo queda en su chat, como si la página lo hubiera guardado."""
+    try:
+        if t.mensaje is None:
+            t.mensaje = BASE.mensaje_de_respuesta(t.conv, t.empezo)   # la página aún no lo subió
+            if t.mensaje is None:
+                return
+        BASE.poner_respuesta(t.mensaje, "".join(t.contenido), "".join(t.razonamiento))
+    except Exception as e:  # el trabajo sigue aunque esto falle
+        log("no pude guardar en el chat %s… lo que lleva el trabajo: %r" % (t.conv[:8], e))
+
+
+def avances_de_trabajos():
+    """Cada pocos segundos, lo que lleva cada trabajo va a su chat. Si la página no lo está mirando en
+    vivo (se cortó al salir de Safari, o la abres después), lo trae con los chats y lo ves igual. Un
+    trabajo terminado se vuelve a poner si la página guardó encima solo un trozo."""
+    while True:
+        time.sleep(AVANCE_SEGUNDOS)
+        with TRABAJOS_CANDADO:
+            lista = list(TRABAJOS.values())
+        for t in lista:
+            poner_avance(t)
 
 
 def limpiar_trabajos():
@@ -890,6 +1039,7 @@ def main():
     signal.signal(signal.SIGINT, parar)
     threading.Thread(target=copias_cada_hora, daemon=True).start()
     threading.Thread(target=limpiar_trabajos, daemon=True).start()
+    threading.Thread(target=avances_de_trabajos, daemon=True).start()
     r = BASE.resumen()
     log("escucha en %s:%d -> motor %d; chats en %s (%d conversaciones)" % (
         HOST, PUERTO, PUERTO_MOTOR, BASE.ruta, r["conversaciones"]))
