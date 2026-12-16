@@ -32,7 +32,8 @@ CODIGO = (b'var x=1;class MT{}const fn={conversations:"conversations"};'
           b'class QZt extends MT{[fn.conversations];[fn.groups];[fn.messages];constructor(){super("LlamaUi")}}'
           b'const En=new QZt;class Rlr{async loadConversations(){const e=1}}const dt=new Rlr;'
           b'class dcr{async reload(){this.groups=await 1}}const df=new dcr;'
-          b'class ecr{isChatLoadingInternal(e){return!1}}const Cn=new ecr;')
+          b'class ecr{isChatLoadingInternal(e){return!1}}const Cn=new ecr;'
+          b'async function lee(d,h,p){const $=await Yn.resumeStream(d,h,p).catch(()=>null);return $}')
 SW = (b'define(["./workbox-1"],function(e){e.precacheAndRoute([{url:"./",revision:"aaaa1111"},'
       b'{url:"_app/immutable/bundle.PRUEBA1.js",revision:null}],{})});')
 
@@ -73,6 +74,12 @@ class Motor(BaseHTTPRequestHandler):
         cuerpo = json.loads(self.rfile.read(n) or b"{}")
         if self.headers.get("Authorization") != "Bearer " + CLAVE:
             return self.enviar(401, b'{"error":"Invalid API Key"}', "application/json")
+        for m in cuerpo.get("messages") or []:    # como el de verdad: una orden a medias traba todo el chat
+            for c in m.get("tool_calls") or []:
+                try:
+                    json.loads(c["function"]["arguments"])
+                except ValueError:
+                    return self.enviar(500, b'{"error":"Failed to parse tool call arguments as JSON"}', "application/json")
         trozos, pausa = (5, 0.3) if not cuerpo.get("lento") else (60, 0.5)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -153,6 +160,8 @@ def main():
         js = js.decode()
         expuestos = [n for n in ("db=En", "conv=dt", "grupos=df", "chat=Cn") if ").%s;" % n in js]
         prueba("código: deja a mano base, conversaciones, grupos y chat", st == 200 and len(expuestos) == 4, ",".join(expuestos))
+        prueba("código: al volver a la página, reintenta traer la respuesta cortada",
+               "for(let __iaN=0;__iaN<8;__iaN++)" in js and "const $=await Yn.resumeStream" not in js and "$=await Yn.resumeStream(d,h,p)" in js)
         st, sw = pedir(pp, "GET", "/sw.js", clave=None)
         sw = sw.decode()
         prueba("sw.js: se pone solo y recarga las páginas viejas", sw.startswith('self.addEventListener("install"') and "navigate" in sw)
@@ -176,6 +185,16 @@ def main():
         trozos = (primero + resto).count(b"data:")
         prueba("respuesta de a poco: el primer trozo llega antes del final", trozos == 5 and t_primero < 0.6 and t_total > 1.0,
                "%d trozos, primero %.2f s, todo %.2f s" % (trozos, t_primero, t_total))
+        rota = {"messages": [{"role": "user", "content": "mira"},
+                             {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "type": "function", "function": {
+                                 "name": "exec_shell_command", "arguments": "{\"command\":\"ls ~/Docu"}}]},
+                             {"role": "tool", "tool_call_id": "t1", "content": "Error"}, {"role": "user", "content": "sigue"}]}
+        st, _ = pedir(pm, "POST", "/v1/chat/completions", rota)
+        st2, _ = pedir(pp, "POST", "/v1/chat/completions", rota)
+        sana = dict(rota, messages=rota["messages"][:1])
+        st3, _ = pedir(pp, "POST", "/v1/chat/completions", sana)
+        prueba("una orden a medias ya no traba el chat (directo 500, por la página 200)", st == 500 and st2 == 200 and st3 == 200,
+               "%s/%s/%s" % (st, st2, st3))
         s = socket.create_connection(("127.0.0.1", pp))
         cuerpo = b'{"lento": true}'
         s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + CLAVE.encode() +

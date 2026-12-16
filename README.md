@@ -116,6 +116,9 @@ aparece en los otros en unos segundos (si tienes abierto ese chat, se actualiza 
 - Lo borrado se borra en todos los equipos, pero se queda en la base de la Mac (se puede
   recuperar). Cada día se guarda una copia en `estado/chats/copias/` (las últimas 7).
 - Si escribes en el mismo chat desde dos equipos a la vez, gana lo último que se guardó.
+- Si sales de Safari mientras te contesta, el iPhone congela la página; la IA sigue en la Mac y, al
+  volver, la página trae lo que le faltó (lo reintenta hasta 8 veces si la red aún no está lista).
+  Si una orden de la IA llegó a medias, la página de la Mac la arregla para que el chat no se trabe.
 - Si cierras la página mientras te contesta, esa respuesta se corta (el motor deja de escribir).
 - Para que cada navegador guarde solo lo suyo, como antes: `IA_CHATS=no` en `config.sh` y
   `ia-iphone activar`. Lo que pasa queda en `logs/pagina.log`.

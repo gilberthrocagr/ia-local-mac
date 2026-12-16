@@ -257,6 +257,57 @@ def exponer(js, clase, nombre):
     return js[:m.end()] + agregado + js[m.end():]
 
 
+# Al volver a Safari (el iPhone lo congela al salir), la página pide a la Mac lo que le faltó de la respuesta.
+# Pide UNA vez: si la red aún no está lista, se rinde y se queda con la orden a medias. Se cambia por
+# hasta 8 intentos (1, 2, 4, 8… s), esperando a que la página esté a la vista.
+REANUDAR = re.compile(r"const ([\w$]+)=await ([\w$]+)\.resumeStream\(([\w$]+),([\w$]+),([\w$]+)\)\.catch\(\(\)=>null\);")
+
+
+def reanudar_con_paciencia(js):
+    ms = list(REANUDAR.finditer(js))
+    if len(ms) != 1:
+        log("AVISO: no encuentro dónde la página retoma una respuesta cortada (%d sitios): se queda como viene" % len(ms))
+        return js
+    m = ms[0]
+    r, clase, conv, senal, modelo = m.groups()
+    nuevo = ("let %(r)s=null;for(let __iaN=0;__iaN<8;__iaN++){if(%(s)s?.aborted)break;"
+             "if(typeof document<\"u\"&&document.visibilityState===\"hidden\")"
+             "await new Promise(__iaR=>document.addEventListener(\"visibilitychange\",__iaR,{once:!0}));"
+             "if(%(s)s?.aborted)break;"
+             "%(r)s=await %(c)s.resumeStream(%(d)s,%(s)s,%(m)s).catch(()=>null);"
+             "if(%(r)s&&%(r)s.status<500)break;"
+             "await new Promise(__iaR=>setTimeout(__iaR,Math.min(1e3*2**__iaN,8e3)))}"
+             % {"r": r, "c": clase, "d": conv, "s": senal, "m": modelo})
+    return js[:m.start()] + nuevo + js[m.end():]
+
+
+def reparar_ordenes(cuerpo):
+    """Una orden que llegó a medias (la respuesta se cortó) deja el chat trabado: el motor rechaza todo el
+    historial con un 500. Se cambia por una orden vacía, sin mirar lo demás. Devuelve (cuerpo, cuántas)."""
+    if not cuerpo or b'"tool_calls"' not in cuerpo:
+        return cuerpo, 0
+    try:
+        d = json.loads(cuerpo)
+    except ValueError:
+        return cuerpo, 0
+    n = 0
+    for m in (d.get("messages") or []) if isinstance(d, dict) else []:
+        for c in (m.get("tool_calls") or []) if isinstance(m, dict) else []:
+            f = c.get("function") if isinstance(c, dict) else None
+            a = f.get("arguments") if isinstance(f, dict) else None
+            if not isinstance(a, str):
+                continue
+            try:
+                json.loads(a)
+                continue
+            except ValueError:
+                f["arguments"] = "{}"
+                n += 1
+    if not n:
+        return cuerpo, 0
+    return json.dumps(d, ensure_ascii=True, separators=(",", ":")).encode("ascii"), n
+
+
 def parchear_codigo(js):
     """Deja a mano de ia-chats.js la base del navegador y los almacenes de conversaciones, grupos y chat."""
     m = re.search(r"class ([\w$]+) extends [\w$]+\{\[[\w$]+\.conversations\];", js)
@@ -266,7 +317,7 @@ def parchear_codigo(js):
     js = exponer(js, buscar_clase(js, "async loadConversations(){"), "conv")
     js = exponer(js, buscar_clase(js, "async reload(){this.groups=await"), "grupos")
     js = exponer(js, buscar_clase(js, "isChatLoadingInternal(e){"), "chat")
-    return js
+    return reanudar_con_paciencia(js)
 
 
 class Pagina:
@@ -528,6 +579,10 @@ class Manejador(BaseHTTPRequestHandler):
 
     def pasar(self):
         cuerpo = self.leer_cuerpo()
+        if self.command == "POST" and self.path.split("?")[0].endswith("/chat/completions"):
+            cuerpo, n = reparar_ordenes(cuerpo)
+            if n:
+                log("arreglé %d orden(es) que llegaron a medias (la respuesta se había cortado)" % n)
         cab = {}
         for k, v in self.headers.items():
             if k.lower() not in SALTO and k.lower() != "content-length":
