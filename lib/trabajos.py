@@ -26,6 +26,11 @@ MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 100)   # como «Agentic tu
 GUARDAR_SEGUNDOS = 2 * 3600     # cuánto se guarda la respuesta de un trabajo terminado para retomarla
 PING = b": ping\n\n"            # la página ignora estas líneas; mantienen viva la conexión
 ESPERA = "⏳ Termino lo anterior y sigo con esto.\n\n"   # un mensaje que llegó mientras trabajaba
+# Lo que le cabe a la IA (tokens del contexto): el chat que llega ocupa como mucho PARTE_HISTORIAL;
+# si un trabajo largo pasa de PARTE_TRABAJO, se recortan sus resultados más viejos.
+PARTE_HISTORIAL = float(os.environ.get("IA_HISTORIAL_PARTE") or 0.5)
+PARTE_TRABAJO = float(os.environ.get("IA_TRABAJO_PARTE") or 0.8)
+RECORTE = "\n… (recortado: era muy largo para lo que le cabe a la IA)"
 
 # Cómo se ve cada orden en la respuesta: icono, verbo y qué argumento enseñar.
 ORDENES = {
@@ -50,6 +55,33 @@ def es_trabajo(cabeceras, cuerpo):
     """Un pedido de chat con herramientas, en un chat, que va contestando de a poco."""
     return (isinstance(cuerpo, dict) and cuerpo.get("stream") is True and bool(cuerpo.get("tools"))
             and isinstance(cuerpo.get("messages"), list) and bool(conversacion(cabeceras.get("X-Conversation-Id"))))
+
+
+def contar(host, puerto, autorizacion, objeto):
+    """Cuántos tokens ocupa (los cuenta el motor; si no contesta, se estima por lo alto)."""
+    texto = objeto if isinstance(objeto, str) else json.dumps(objeto, ensure_ascii=False)
+    try:
+        c = http.client.HTTPConnection(host, puerto, timeout=60)
+        try:
+            c.request("POST", "/tokenize", body=json.dumps({"content": texto}).encode("ascii"),
+                      headers={"Authorization": autorizacion or "", "Content-Type": "application/json"})
+            r = c.getresponse()
+            datos = r.read()
+        finally:
+            c.close()
+        if r.status == 200:
+            return len(json.loads(datos).get("tokens") or [])
+    except (OSError, http.client.HTTPException, ValueError, AttributeError):
+        pass
+    return int(len(texto) / 2.5) + 1
+
+
+def resultado_corto(texto, lineas=20, letras=1500):
+    filas = str(texto).splitlines()
+    corto_ = "\n".join(filas[:lineas])
+    if len(corto_) > letras:
+        corto_ = corto_[:letras]
+    return corto_ + RECORTE
 
 
 def corto(texto, n):
@@ -177,6 +209,7 @@ class Trabajo:
         self.roles = [m.get("role") if isinstance(m, dict) else None for m in mensajes]   # lo que mandó la página
         self.ultimo_pedido = mensajes[-1] if mensajes else None
         self.anterior = None     # otro trabajo del mismo chat que seguía: este espera a que termine
+        self.contexto = 0        # tokens que le caben a la IA (lo pone pagina.py; 0 = no se mira)
         self.preparar = None     # lo llama al terminar el anterior (pagina.py junta los mensajes)
         self.ordenes = 0
         self.razono = False
@@ -423,6 +456,38 @@ class Trabajo:
         if self.preparar is not None:
             self.preparar(self)
 
+    def caber(self, mensajes):
+        """Si el trabajo se acerca a lo que le cabe a la IA, se recortan los resultados más viejos (y lo
+        que pensó entonces), para que pueda seguir. Lo guardado para el próximo mensaje queda entero."""
+        if not self.contexto:
+            return mensajes
+        limite = int(self.contexto * PARTE_TRABAJO)
+        if len(json.dumps(mensajes, ensure_ascii=False)) / 2 < limite:
+            return mensajes                    # cabe de sobra: ni se cuenta
+        total = contar(self.host, self.puerto, self.autorizacion, mensajes)
+        if total <= limite:
+            return mensajes
+        sobra = total - int(self.contexto * PARTE_HISTORIAL)
+        nuevos = [dict(m) if isinstance(m, dict) else m for m in mensajes]
+        ahorro, n, r = 0, 0, 0
+        for m in nuevos[:-6]:                  # lo último, entero
+            if ahorro >= sobra:
+                break
+            if not isinstance(m, dict):
+                continue
+            if m.get("role") == "assistant" and m.get("reasoning_content"):
+                ahorro += len(m.pop("reasoning_content")) / 2.7
+                r += 1
+            c = m.get("content")
+            if m.get("role") == "tool" and isinstance(c, str) and len(c) > 1600 and not c.endswith(RECORTE):
+                m["content"] = resultado_corto(c)
+                ahorro += (len(c) - len(m["content"])) / 2.7
+                n += 1
+        if n or r:
+            self.log("chat %s…: el trabajo se acercaba a lo que le cabe a la IA (%d de %d tokens): recorté %d "
+                     "resultados viejos" % (self.conv[:8], total, self.contexto, n))
+        return nuevos
+
     def correr(self):
         DESPIERTA.mas()
         final = None
@@ -430,6 +495,7 @@ class Trabajo:
             self.esperar_anterior()
             mensajes = list(self.cuerpo.get("messages") or [])
             for paso in range(MAX_PASOS):
+                mensajes = self.caber(mensajes)
                 mensaje, ordenes, final = self.turno(mensajes, paso)
                 if mensaje is None:
                     break

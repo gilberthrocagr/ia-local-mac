@@ -136,7 +136,11 @@ mismo chat todo lo que hizo y le das la siguiente orden.
   Si la página está mirando el trabajo, tu mensaje queda en gris y se manda solo al terminar; si
   no, la respuesta empieza con «⏳ Termino lo anterior y sigo con esto». Para que tu mensaje pare
   lo anterior, como antes: `IA_TRABAJO_ESPERA=no` en `config.sh` y `ia-iphone activar`.
-- En el siguiente mensaje, la IA ve lo que hizo con sus órdenes y resultados completos.
+- En el siguiente mensaje, la IA ve lo que hizo con sus órdenes y resultados completos. Si el
+  chat es largo, solo los trabajos más recientes van completos: el chat que recibe ocupa a lo sumo
+  la mitad de lo que le cabe, y los trabajos viejos van como los ves tú (cada orden con un trozo
+  de su resultado). Si un trabajo muy largo se acerca al límite, se recortan sus resultados más
+  viejos para que pueda seguir.
 - Lo ves en vivo: al volver a Safari, la página se vuelve a conectar sola en unos segundos.
   Además, la Mac guarda en el chat lo que lleva cada 3 s: si abres la página después, o desde
   otro equipo, ves hasta donde llegó, y al terminar, la respuesta entera.

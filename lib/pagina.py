@@ -451,26 +451,73 @@ def vigia_de_lectura(js):
     return js[:a[0].end()] + vigia + js[a[0].end():]
 
 
-def desplegar(pedido):
-    """Cambia cada respuesta de un trabajo de la Mac por los mensajes de verdad, con sus órdenes."""
+CONTEXTO = {"n": int(os.environ.get("IA_CONTEXTO") or 0)}
+
+
+def contexto(autorizacion):
+    """Los tokens que le caben a la IA (lo dice el motor en /props; se guarda la primera vez)."""
+    if CONTEXTO["n"]:
+        return CONTEXTO["n"]
+    c = http.client.HTTPConnection(HOST, PUERTO_MOTOR, timeout=15)
+    try:
+        c.request("GET", "/props", headers={"Authorization": autorizacion or ""})
+        r = c.getresponse()
+        d = json.loads(r.read()) if r.status == 200 else {}
+        n = int((d.get("default_generation_settings") or {}).get("n_ctx") or d.get("n_ctx") or 0)
+        if n > 0:
+            CONTEXTO["n"] = n
+            return n
+    except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError):
+        pass
+    finally:
+        c.close()
+    return 131072
+
+
+def tokens(objeto, autorizacion):
+    return trabajos.contar(HOST, PUERTO_MOTOR, autorizacion, objeto)
+
+
+def desplegar(pedido, autorizacion=None, conv=""):
+    """Cambia cada respuesta de un trabajo de la Mac por los mensajes de verdad, con sus órdenes y
+    resultados enteros, del más nuevo al más viejo mientras el chat ocupe a lo sumo la mitad de lo que le
+    cabe a la IA (trabajos.PARTE_HISTORIAL). Los que no caben van como los ves en la página: cada orden
+    con un trozo de su resultado. Así un chat con trabajos largos no se llena. Devuelve cuántos cambió."""
     mensajes = pedido.get("messages")
     if not isinstance(mensajes, list):
         return 0
-    nuevos, n = [], 0
-    for m in mensajes:
+    candidatos = []
+    for i, m in enumerate(mensajes):
         if isinstance(m, dict) and m.get("role") == "assistant" and not m.get("tool_calls") \
                 and isinstance(m.get("content"), str) and "**" in m["content"]:
             guardado = BASE.trabajo(m["content"])
             if guardado:
                 if "reasoning_content" not in m:   # la página está puesta para no mandar lo que pensó
                     guardado = [{k: v for k, v in x.items() if k != "reasoning_content"} for x in guardado]
-                nuevos.extend(guardado)
-                n += 1
-                continue
-        nuevos.append(m)
-    if n:
+                candidatos.append((i, guardado))
+    if not candidatos:
+        return 0
+    tope = int(contexto(autorizacion) * trabajos.PARTE_HISTORIAL)
+    usados = tokens(mensajes, autorizacion)
+    elegidos = {}
+    for i, guardado in reversed(candidatos):
+        extra = tokens(guardado, autorizacion) - tokens([mensajes[i]], autorizacion)
+        if usados + extra > tope:
+            break                              # este y los más viejos, resumidos
+        usados += extra
+        elegidos[i] = guardado
+    if len(elegidos) < len(candidatos):
+        log("chat %s…: %d trabajo(s) viejo(s) van resumidos a la IA (el chat ocupa ~%d tokens; le caben %d)" % (
+            (conv or "?")[:8], len(candidatos) - len(elegidos), usados, contexto(autorizacion)))
+    if elegidos:
+        nuevos = []
+        for i, m in enumerate(mensajes):
+            if i in elegidos:
+                nuevos.extend(elegidos[i])
+            else:
+                nuevos.append(m)
         pedido["messages"] = nuevos
-    return n
+    return len(elegidos)
 
 
 def reparar_ordenes(cuerpo):
@@ -786,7 +833,8 @@ class Manejador(BaseHTTPRequestHandler):
             except ValueError:
                 pedido = None
             if isinstance(pedido, dict):
-                k = desplegar(pedido)
+                k = desplegar(pedido, self.headers.get("Authorization"),
+                              trabajos.conversacion(self.headers.get("X-Conversation-Id")))
                 if k:
                     cuerpo = json.dumps(pedido, ensure_ascii=True, separators=(",", ":")).encode("ascii")
                 if TRABAJOS_EN_LA_MAC and trabajos.es_trabajo(self.headers, pedido):
@@ -849,6 +897,7 @@ class Manejador(BaseHTTPRequestHandler):
         except UnicodeEncodeError:
             cwd = None
         t = trabajos.Trabajo(conv, pedido, self.headers.get("Authorization"), cwd, HOST, PUERTO_MOTOR, log, trabajo_terminado)
+        t.contexto = contexto(self.headers.get("Authorization"))
         with TRABAJOS_CANDADO:
             viejo = TRABAJOS.get(conv)
             TRABAJOS[conv] = t
@@ -1009,11 +1058,16 @@ def tras_el_anterior(t):
     if isinstance(resto[0], dict) and resto[0].get("role") == "assistant" and not resto[0].get("tool_calls"):
         con_razon = "reasoning_content" in resto[0]
         resto = resto[1:]                     # la respuesta a medias que tenía la página
-    hecho = completar_ordenes(a.nuevos) if a.nuevos else \
-        [{"role": "assistant", "content": "".join(a.contenido)}]
+    resumen = [{"role": "assistant", "content": "".join(a.contenido)}]   # lo que se ve en la página
+    hecho = completar_ordenes(a.nuevos) if a.nuevos else resumen
     if not con_razon:                         # la página está puesta para no mandar lo que pensó
         hecho = [{k2: v for k2, v in m.items() if k2 != "reasoning_content"} for m in hecho]
-    t.cuerpo["messages"] = list(a.cuerpo.get("messages") or []) + hecho + resto
+    previos = list(a.cuerpo.get("messages") or [])
+    if hecho is not resumen and tokens(previos + hecho + resto, t.autorizacion) > \
+            int(contexto(t.autorizacion) * trabajos.PARTE_HISTORIAL):
+        log("chat %s…: lo anterior fue largo: va resumido a la IA" % t.conv[:8])
+        hecho = resumen
+    t.cuerpo["messages"] = previos + hecho + resto
 
 
 def trabajo_terminado(t):

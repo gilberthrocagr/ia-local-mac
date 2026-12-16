@@ -26,6 +26,8 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 CLAVE = "clave-de-prueba-123"
 RESULTADOS = []
+CONTEXTO = 20000      # tokens que «le caben» a la IA de mentira
+GRANDE = "".join("línea %05d de un resultado largo\n" % i for i in range(400))   # ~13 mil letras
 
 INDICE = b"""<!doctype html><html><head><meta charset="utf-8" />
 <link href="./_app/immutable/bundle.PRUEBA1.js" rel="modulepreload">
@@ -88,6 +90,9 @@ class Motor(BaseHTTPRequestHandler):
             return self.enviar(200, archivos[ruta][0], archivos[ruta][1], gz=True)
         if self.headers.get("Authorization") != "Bearer " + CLAVE:
             return self.enviar(401, b'{"error":"Invalid API Key"}', "application/json")
+        if ruta == "/props":     # un contexto chico, para probar que un chat largo no se llena
+            return self.enviar(200, json.dumps({"default_generation_settings": {"n_ctx": CONTEXTO}}).encode(),
+                               "application/json")
         self.enviar(200, b'{"ok":true}', "application/json")
 
     def do_POST(self):
@@ -95,6 +100,12 @@ class Motor(BaseHTTPRequestHandler):
         cuerpo = json.loads(self.rfile.read(n) or b"{}")
         if self.headers.get("Authorization") != "Bearer " + CLAVE:
             return self.enviar(401, b'{"error":"Invalid API Key"}', "application/json")
+        if self.path == "/tokenize":    # 1 token cada 3 letras
+            return self.enviar(200, json.dumps({"tokens": [0] * (len(cuerpo.get("content") or "") // 3)}).encode(),
+                               "application/json")
+        if self.path == "/tools" and "grande" in json.dumps(cuerpo):
+            ORDENES.append({"cuerpo": cuerpo, "cwd": self.headers.get("x-tool-cwd")})
+            return self.enviar(200, json.dumps({"plain_text_response": GRANDE}).encode(), "application/json")
         if self.path == "/tools":
             ORDENES.append({"cuerpo": cuerpo, "cwd": self.headers.get("x-tool-cwd")})
             if "sleep" in json.dumps(cuerpo):
@@ -135,7 +146,15 @@ class Motor(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")
         self.end_headers()
-        if ultimo["role"] == "tool":
+        u = max(i for i, m in enumerate(cuerpo["messages"]) if m["role"] == "user")
+        hechas = sum(1 for m in cuerpo["messages"][u:] if m["role"] == "tool")
+        if "grandes" in (cuerpo["messages"][u].get("content") or "") and hechas < 6:
+            args = json.dumps({"command": "cat grande-%d" % (hechas + 1)})
+            partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "sigo"}),
+                      trozo({"tool_calls": [{"index": 0, "id": "g-%d" % hechas, "type": "function",
+                                             "function": {"name": "exec_shell_command", "arguments": args}}]}),
+                      trozo({}, "tool_calls")]
+        elif ultimo["role"] == "tool":
             partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "ya tengo el resultado"}),
                       trozo({"content": "Listo: "}), trozo({"content": ultimo["content"].splitlines()[0]}),
                       trozo({}, "stop", timings={"predicted_n": 3, "predicted_ms": 30.0})]
@@ -547,6 +566,37 @@ def main():
         prueba("espera: «parar» para lo anterior y lo que esperaba",
                st == 200 and rapido < 3 and "Lo paraste" in texto_de(leer_sse(datos7.replace(b"\r\n", b"\n"))[0])
                and not siguio, "%.1f s, %d pedidos de más" % (rapido, len(siguio)))
+
+        # un trabajo largo que se acerca a lo que le cabe a la IA: se recortan sus resultados más viejos
+        antes = len(PEDIDOS)
+        st, datos8 = pedir(pp, "POST", "/v1/chat/completions",
+                           {"stream": True, "tools": HERR, "messages": [{"role": "user", "content": "seis órdenes grandes"}]},
+                           cab={"X-Conversation-Id": "chat-t8::falso"})
+        texto8 = texto_de(leer_sse(datos8)[0])
+        recortados = [x for x in PEDIDOS[antes:] for m in x["messages"]
+                      if m.get("role") == "tool" and m["content"].endswith("(recortado: era muy largo para lo que le cabe a la IA)")]
+        ultimo8 = PEDIDOS[-1]["messages"] if len(PEDIDOS) > antes else []
+        registro = open(os.path.join(tmp, "pagina.log"), encoding="utf-8").read()
+        prueba("largo: un trabajo que se llena recorta sus resultados viejos y termina",
+               st == 200 and texto8.count("Ejecuta") == 6 and "Listo:" in texto8 and recortados
+               and len([m for m in ultimo8 if m.get("role") == "tool"]) == 6
+               and ultimo8[-1]["content"] == GRANDE and "recorté" in registro, "%d pedidos con recorte" % len(recortados))
+
+        # el chat siguiente: ese trabajo va resumido (no cabe entero); uno chico, entero
+        st, d1 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t1&from=0")
+        texto1 = texto_de(leer_sse(d1)[0])
+        antes = len(PEDIDOS)
+        pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "tools": HERR, "messages": [
+            {"role": "user", "content": "seis órdenes grandes"}, {"role": "assistant", "content": texto8},
+            {"role": "user", "content": "haz una orden"}, {"role": "assistant", "content": texto1},
+            {"role": "user", "content": "¿y ahora?"}]}, cab={"X-Conversation-Id": "chat-t9::falso"})
+        llego = PEDIDOS[antes]["messages"] if len(PEDIDOS) > antes else []
+        roles = [m["role"] for m in llego]
+        registro = open(os.path.join(tmp, "pagina.log"), encoding="utf-8").read()
+        prueba("largo: en un chat largo, el trabajo viejo va resumido y el reciente entero",
+               roles == ["user", "assistant", "user", "assistant", "tool", "assistant", "user"]
+               and llego[1]["content"] == texto8 and not llego[1].get("tool_calls") and llego[3].get("tool_calls")
+               and "van resumidos" in registro, str(roles))
 
         # una orden sin resultado (el trabajo se cortó a mitad) se completa, si no el motor rechaza el chat
         spec = importlib.util.spec_from_file_location("pagina_prueba", str(RAIZ / "lib" / "pagina.py"))
