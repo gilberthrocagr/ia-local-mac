@@ -663,6 +663,11 @@ def main():
         prueba("imágenes: la imagen sale en la respuesta y se puede abrir sin clave",
                st == 200 and m and st_img == 200 and png == PNG and "Crea una imagen" in texto11 and "640×672" in texto11,
                "%s %s" % (st, st_img))
+        esperas = [tb.imagenes.espera(a, b) for a, b in ((1024, 1024), (1024, 1536), (1536, 1024), (512, 512), (1536, 1536), (None, None))]
+        prueba("imágenes: el aviso dice lo que tarda según el tamaño",
+               esperas == ["unos 2 minutos y medio", "unos 4 minutos", "unos 4 minutos", "como un minuto",
+                           "unos 6 minutos", "unos 2 minutos y medio"]
+               and "Dibujando: tarda un minuto y medio" in texto11, str(esperas))
         prueba("imágenes: la IA sabe que ya se mostró (no repite el enlace)",
                resultado and resultado[-1]["content"].startswith("Listo: la imagen") and "Listo: Listo" in texto11)
         prueba("imágenes: el registro no guarda lo que pediste dibujar",

@@ -8,6 +8,7 @@ sirve en /ia-imagenes/<nombre>.png (solo llega quien entra por Tailscale).
 Licencia del modelo de imágenes: FLUX Kommunity License (uso personal, y comercial gratis por
 debajo de 5 millones de dólares al año de facturación).
 """
+import math
 import os
 import re
 import secrets
@@ -40,7 +41,8 @@ HERRAMIENTA = {
             "Úsala solo cuando el usuario pida crear, dibujar o generar una imagen, foto o ilustración. "
             "Escribe 'prompt' en inglés y bien detallado: qué se ve, estilo, luz, colores y encuadre. "
             "Si la imagen debe llevar un texto escrito, ponlo entre comillas tal cual lo pidió el usuario "
-            "(por ejemplo en español, con sus acentos). Tarda unos 2 minutos por imagen."),
+            "(por ejemplo en español, con sus acentos). Tarda unos 2 minutos y medio en 1024×1024 y unos 4 "
+            "en 1024×1536 (vertical u horizontal)."),
         "parameters": {
             "type": "object",
             "properties": {
@@ -70,6 +72,21 @@ def lado(valor):
         return LADO
     n = max(LADO_MIN, min(LADO_MAX, n))
     return n - n % 32
+
+
+# Medido en un M1 Max con 16 pasos: 1024×1024, ~2 min 30 s; 1024×1536, ~4 min. Crece con los píxeles.
+MIN_POR_MEGAPIXEL = 2.5
+
+
+def espera(ancho=None, alto=None):
+    """Lo que tarda, para el aviso del chat: «unos 2 minutos y medio», «unos 4 minutos»…
+    Redondea hacia arriba a medio minuto: mejor que termine antes de lo dicho que después."""
+    w, h = lado(ancho), lado(alto)
+    medios = max(2, math.ceil(2 * MIN_POR_MEGAPIXEL * (PASOS / 16) * w * h / (1024 * 1024) - 1e-9))
+    enteros, medio = divmod(medios, 2)
+    if enteros == 1:
+        return "un minuto y medio" if medio else "como un minuto"
+    return "unos %d minutos%s" % (enteros, " y medio" if medio else "")
 
 
 def ruta_de(nombre):

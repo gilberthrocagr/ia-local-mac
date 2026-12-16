@@ -477,7 +477,7 @@ class Trabajo:
 
     def imagen(self, args):
         """La orden «generar_imagen»: la dibuja la Mac y se ve en la respuesta, debajo de la orden."""
-        self.texto("\n_⏳ Dibujando: tarda unos 2 minutos…_\n")
+        self.texto("\n_⏳ Dibujando: tarda %s…_\n" % imagenes.espera(args.get("width"), args.get("height")))
         try:
             nombre, w, h, seg = imagenes.crear(args.get("prompt"), args.get("width"), args.get("height"),
                                                self.cancelado)
