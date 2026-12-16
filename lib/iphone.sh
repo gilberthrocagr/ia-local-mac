@@ -34,12 +34,14 @@ ia_clave_iphone_crear || log "no pude crear la clave del iPhone ($IA_CLAVE_IPHON
 PRENDIDO_EN=0
 FALLOS=0
 PROXIMO=0
+AVISO_PAGINA=""
 
 terminar() {
   local codigo="$1"
   trap - EXIT
   trap '' HUP INT TERM
   [ -n "$DESPIERTA_PID" ] && kill "$DESPIERTA_PID" 2>/dev/null
+  ia_pagina_parar
   if ia_candado_tomar; then
     ia_sesion_quitar
     [ "$(cat "$IA_PID_IPHONE" 2>/dev/null)" = "$MI_MARCA" ] && rm -f "$IA_PID_IPHONE"
@@ -126,6 +128,18 @@ while :; do
       fi
     fi
     ia_candado_soltar
+  fi
+  # La página con los chats guardados en la Mac (lib/pagina.py): si se cae, se vuelve a prender.
+  if [ "$IA_CHATS" = "si" ] && [ -z "$(ia_pagina_pid)" ]; then
+    OCUPA="$(ia_pagina_ocupado_por)"
+    if [ -n "$OCUPA" ]; then
+      [ "$AVISO_PAGINA" = "$OCUPA" ] || log "el puerto $IA_PUERTO_PAGINA de la página lo usa otro programa (pid $OCUPA)"
+      AVISO_PAGINA="$OCUPA"
+    else
+      ia_pagina_arrancar
+      AVISO_PAGINA=""
+      log "página con los chats prendida (pid $(ia_pagina_pid)); chats en $IA_ESTADO/chats/"
+    fi
   fi
   sleep "$INTERVALO" &
   wait $!

@@ -10,6 +10,7 @@ IA_PID_VIGIA="$IA_ESTADO/vigia.pid"
 IA_PID_IPHONE="$IA_ESTADO/iphone.pid"     # "pid|hora" del guardián del modo iPhone
 IA_CLAVE_IPHONE="$IA_ESTADO/clave-iphone" # clave corta para escribirla en el iPhone
 IA_CLAVES_MOTOR="$IA_ESTADO/claves-motor" # las que acepta el motor: la de Aider y la del iPhone
+IA_PID_PAGINA="$IA_ESTADO/pagina.pid"     # "pid|hora" de la página con los chats (lib/pagina.py)
 
 # Mensajes al usuario. Si la Terminal ya se cerró, no falla.
 ia_aviso() { printf '%s\n' "$*" >&2 2>/dev/null || true; }
@@ -304,6 +305,47 @@ ia_motor_al_dia() {
   fi
   [ -s "$IA_CLAVE_IPHONE" ] || return 0
   /usr/bin/grep -qxF "$(cat "$IA_CLAVE_IPHONE")" "$IA_CLAVES_MOTOR" 2>/dev/null
+}
+
+# ---------- la página con los chats guardados en la Mac (lib/pagina.py) ----------
+
+# El puerto al que manda Tailscale: la página con los chats o, sin ella, el motor.
+ia_puerto_tailscale() {
+  if [ "$IA_CHATS" = "si" ]; then echo "$IA_PUERTO_PAGINA"; else echo "$IA_PUERTO"; fi
+}
+
+ia_pagina_pid() {
+  local m
+  m=$(cat "$IA_PID_PAGINA" 2>/dev/null)
+  ia_marca_viva "$m" && echo "${m%%|*}"
+}
+
+ia_pagina_ocupado_por() {
+  lsof -nP -iTCP:"$IA_PUERTO_PAGINA" -sTCP:LISTEN -t 2>/dev/null | head -1
+}
+
+ia_pagina_arrancar() {
+  local p
+  ia_rotar_log "$IA_LOGS/pagina.log"
+  IA_RAIZ="$IA_RAIZ" IA_ESTADO="$IA_ESTADO" IA_PUERTO="$IA_PUERTO" IA_PUERTO_PAGINA="$IA_PUERTO_PAGINA" \
+    IA_CLAVES_MOTOR="$IA_CLAVES_MOTOR" \
+    nohup /usr/bin/python3 -I "$IA_RAIZ/lib/pagina.py" >> "$IA_LOGS/pagina.log" 2>&1 < /dev/null &
+  p=$!
+  echo "$p|$(ia_arranque_de "$p")" > "$IA_PID_PAGINA"
+}
+
+ia_pagina_parar() {
+  local p i
+  p=$(ia_pagina_pid)
+  if [ -n "$p" ]; then
+    kill -TERM "$p" 2>/dev/null
+    for i in $(seq 1 20); do
+      kill -0 "$p" 2>/dev/null || break
+      sleep 0.25
+    done
+    kill -KILL "$p" 2>/dev/null
+  fi
+  rm -f "$IA_PID_PAGINA"
 }
 
 # Crea la clave del iPhone si no existe: 12 letras y números fáciles de leer y escribir

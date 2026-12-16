@@ -61,21 +61,30 @@ if d.get("BackendState") == "Running":
 
 ts_estado() { ts status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
 
-# ¿«tailscale serve» ya manda el 443 a nuestro motor?
-ts_sirve_al_motor() {
-  ts serve status --json 2>/dev/null | python3 -c '
-import json, sys
-p = sys.argv[1]
+# A qué puerto de esta Mac manda hoy «tailscale serve» el 443 (vacío si a ninguno).
+ts_destino() {
+  ts serve status --json 2>/dev/null | /usr/bin/python3 -c '
+import json, re, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
-    sys.exit(1)
+    sys.exit(0)
 for host, cfg in (d.get("Web") or {}).items():
     if host.endswith(":443"):
         for h in (cfg.get("Handlers") or {}).values():
-            if h.get("Proxy", "").rstrip("/") in ("http://127.0.0.1:" + p, "http://localhost:" + p):
-                sys.exit(0)
-sys.exit(1)' "$IA_PUERTO"
+            m = re.match(r"http://(127\.0\.0\.1|localhost):(\d+)/?$", h.get("Proxy", ""))
+            if m:
+                print(m.group(2))
+                sys.exit(0)'
+}
+
+# ¿«tailscale serve» ya manda el 443 a donde toca (la página con los chats o el motor)?
+ts_sirve_al_motor() { [ "$(ts_destino)" = "$(ia_puerto_tailscale)" ]; }
+
+# ¿Manda el 443 a algo nuestro (la página o el motor)? Para desactivar.
+ts_sirve_algo_nuestro() {
+  case "$(ts_destino)" in "$IA_PUERTO"|"$IA_PUERTO_PAGINA") return 0 ;; esac
+  return 1
 }
 
 servicio_cargado() { launchctl print "$DOMINIO/$IA_IPHONE_SERVICIO" >/dev/null 2>&1; }
@@ -134,14 +143,33 @@ publicar_en_tailscale() {
     echo "  Tailscale: ya la publica en tu red privada."
     return 0
   fi
+  if ts_sirve_algo_nuestro; then
+    # Mandaba al motor directo (antes de guardar los chats en la Mac) o al revés: se cambia.
+    ts serve --https=443 off >/dev/null 2>&1
+  fi
   echo "  Tailscale: la publico en tu red privada (si pide activar HTTPS, abre el enlace que sale)…"
   # Sin tubería: si Tailscale pide activar Serve/HTTPS, su enlace tiene que verse al momento
   # (se queda esperando hasta que se active).
-  if ts serve --bg --yes --https=443 "http://127.0.0.1:$IA_PUERTO"; then
+  if ts serve --bg --yes --https=443 "http://127.0.0.1:$(ia_puerto_tailscale)"; then
     ts_sirve_al_motor && return 0
   fi
   echo "  No se pudo publicar en Tailscale. Mira el mensaje de arriba y repite: ia-iphone activar"
   return 1
+}
+
+# Dónde quedan los chats de la página.
+decir_chats() {
+  local n
+  if [ "$IA_CHATS" != "si" ]; then
+    echo "  Chats: cada navegador guarda los suyos (IA_CHATS=no)."
+    return 0
+  fi
+  n=$(/usr/bin/sqlite3 "file:$IA_ESTADO/chats/chats.sqlite?mode=ro" \
+      "SELECT COUNT(*) FROM registros WHERE tipo='c' AND borrado=0" 2>/dev/null)
+  echo "  Chats: guardados en esta Mac (${n:-0} conversaciones); salen en todos tus equipos con la misma dirección."
+  if [ -n "$(ia_iphone_pid)" ] && [ -z "$(ia_pagina_pid)" ]; then
+    echo "  Ojo: la página con los chats no está prendida. Mira $IA_LOGS/pagina.log"
+  fi
 }
 
 decir_direccion() {
@@ -150,6 +178,7 @@ decir_direccion() {
   if [ -n "$n" ] && ts_sirve_al_motor; then
     echo "  En el iPhone (con Tailscale prendido), abre en Safari:  https://$n"
     echo "  La primera vez te pide la clave: ia-iphone clave"
+    decir_chats
   fi
 }
 
@@ -197,7 +226,7 @@ desactivar() {
     kill -TERM "$g" 2>/dev/null
     for _ in $(seq 1 60); do [ -z "$(ia_iphone_pid)" ] && break; sleep 0.5; done
   fi
-  if [ "$(ts_estado)" = "Running" ] && ts_sirve_al_motor; then
+  if [ "$(ts_estado)" = "Running" ] && ts_sirve_algo_nuestro; then
     ts serve --https=443 off >/dev/null 2>&1 && echo "Tailscale: dejó de publicarla."
   fi
   echo "Modo iPhone DESACTIVADO. La IA vuelve a prenderse solo con ia / ia-profundo."

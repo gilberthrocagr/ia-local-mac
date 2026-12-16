@@ -101,6 +101,25 @@ Cómo se porta:
   `IA_HERRAMIENTAS=""` en `config.sh` y `ia-iphone activar`.
 - Piensa antes de responder: en la página se elige cuánto (o nada, para respuestas rápidas).
 
+### Tus chats, en todos tus equipos
+
+Los chats se guardan en la Mac: abres la misma dirección en el iPhone, en la Mac o en otra
+computadora con Tailscale y salen todos, y sigues donde te quedaste. Lo que escribes en uno
+aparece en los otros en unos segundos (si tienes abierto ese chat, se actualiza solo).
+
+- Cómo: Tailscale manda a `lib/pagina.py` (puerto `IA_PUERTO_PAGINA`, 18081), que va delante del
+  motor. Sirve la página del motor con `lib/ia-chats.js` agregado, guarda los chats en
+  `estado/chats/chats.sqlite` (pide la misma clave) y pasa todo lo demás al motor tal cual.
+  Cada navegador sigue teniendo su copia: sin conexión con la Mac, ves lo que ya tenía.
+- La primera vez que abres la página en un equipo que ya la usaba, se recarga sola una vez y
+  sube los chats que tenía.
+- Lo borrado se borra en todos los equipos, pero se queda en la base de la Mac (se puede
+  recuperar). Cada día se guarda una copia en `estado/chats/copias/` (las últimas 7).
+- Si escribes en el mismo chat desde dos equipos a la vez, gana lo último que se guardó.
+- Si cierras la página mientras te contesta, esa respuesta se corta (el motor deja de escribir).
+- Para que cada navegador guarde solo lo suyo, como antes: `IA_CHATS=no` en `config.sh` y
+  `ia-iphone activar`. Lo que pasa queda en `logs/pagina.log`.
+
 ## La RAM
 
 - **Abierta ocupa unos 34 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
@@ -152,6 +171,7 @@ sola vez poniéndolo delante de la orden, por ejemplo `IA_REPOSO_SEGUNDOS=60 ia`
 
 ```bash
 python3 pruebas/probar_ordenes.py   # las órdenes: prender, compartir, apagar, seguridad...
+/usr/bin/python3 pruebas/probar_chats.py   # los chats guardados en la Mac (sin el modelo)
 pruebas/probar-codigo.sh            # 5 tareas de programación con sus tests
 pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
 ```

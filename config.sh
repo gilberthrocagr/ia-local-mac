@@ -47,6 +47,11 @@ IA_PAGINA="${IA_PAGINA:-si}"
 # también. La página pregunta antes de usar cada una, salvo que elijas «Always allow».
 # Solo leer: "read_file,file_glob_search,grep_search,get_info". Vacío ("") = solo chat.
 IA_HERRAMIENTAS="${IA_HERRAMIENTAS-all}"
+# Los chats de la página se guardan en esta Mac (estado/chats/) y salen en todos tus equipos: los
+# abres en el iPhone, en la Mac o en otra computadora y están todos (lib/pagina.py + lib/ia-chats.js).
+# "no" = cada navegador guarda los suyos y Tailscale va directo al motor.
+IA_CHATS="${IA_CHATS:-si}"
+IA_PUERTO_PAGINA="${IA_PUERTO_PAGINA:-18081}"     # la página con los chats (solo este equipo)
 # Nombre del servicio de macOS (launchd) que la deja lista al encender la Mac.
 IA_IPHONE_SERVICIO="${IA_IPHONE_SERVICIO:-local.ia-local-mac.iphone}"
 # Mientras el modo iPhone esté activo y la Mac esté enchufada, que no se duerma sola (si se

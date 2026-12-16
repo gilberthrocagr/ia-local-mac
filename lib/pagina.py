@@ -1,0 +1,645 @@
+#!/usr/bin/python3
+# La página del modo iPhone con los chats guardados en esta Mac.
+#
+# Va entre Tailscale y el motor:  Tailscale -> 127.0.0.1:IA_PUERTO_PAGINA (esto) -> 127.0.0.1:IA_PUERTO (motor)
+#
+#  - La página ("/", "/sw.js" y su código): los pide al motor y les agrega lib/ia-chats.js, que copia
+#    los chats del navegador a esta Mac y trae los de tus otros equipos (iPhone, Mac, otra computadora).
+#  - /ia-chats/...: guarda y entrega los chats (base SQLite en estado/chats/). Pide la misma clave que
+#    el motor. Lo borrado se marca como borrado, pero su contenido se queda en la base (se puede
+#    recuperar), y cada día se guarda una copia de la base (las últimas 7).
+#  - Todo lo demás pasa tal cual al motor, también las respuestas que van llegando de a poco.
+#
+# Si el motor cambia de versión y no se encuentra dónde engancharse, se sirve la página de siempre
+# (sin guardar los chats) y se anota en logs/pagina.log.
+# Solo usa lo que trae Python. Escrito para el python3 de macOS (3.9).
+
+import gzip
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import secrets
+import select
+import signal
+import socket
+import sqlite3
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+RAIZ = os.environ.get("IA_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ESTADO = os.environ.get("IA_ESTADO") or os.path.join(RAIZ, "estado")
+HOST = "127.0.0.1"
+PUERTO_MOTOR = int(os.environ.get("IA_PUERTO") or "18080")
+PUERTO = int(os.environ.get("IA_PUERTO_PAGINA") or "18081")
+CLAVES = os.environ.get("IA_CLAVES_MOTOR") or os.path.join(ESTADO, "claves-motor")
+CARPETA_CHATS = os.environ.get("IA_CHATS_CARPETA") or os.path.join(ESTADO, "chats")
+JS = os.path.join(RAIZ, "lib", "ia-chats.js")
+PREFIJO = "/ia-chats/"
+TOPE_CUERPO = 200 * 1024 * 1024     # lo más que se acepta en un envío de chats
+TOPE_BAJADA = 4 * 1024 * 1024       # lo que se manda, más o menos, en cada tanda de bajada
+ESPERA_MAX = float(os.environ.get("IA_CHATS_ESPERA") or 25)   # lo que espera /ia-chats/esperar sin novedades
+COPIAS = 7                          # copias diarias de la base que se guardan
+
+# Cabeceras que son de cada tramo de la conexión y no se pasan.
+SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
+         "trailer", "trailers", "transfer-encoding", "upgrade", "proxy-connection"}
+
+
+def log(*partes):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), "página:", *partes, flush=True)
+
+
+# ---------------------------------------------------------------- clave
+
+_claves_cache = {"mtime": None, "lista": []}
+
+
+def claves():
+    try:
+        m = os.stat(CLAVES).st_mtime
+    except OSError:
+        return []
+    if _claves_cache["mtime"] != m:
+        try:
+            with open(CLAVES, encoding="utf-8") as f:
+                _claves_cache["lista"] = [l.strip().encode() for l in f if l.strip()]
+            _claves_cache["mtime"] = m
+        except OSError:
+            return []
+    return _claves_cache["lista"]
+
+
+def autorizado(cabeceras):
+    a = cabeceras.get("Authorization", "")
+    if not a.startswith("Bearer "):
+        return False
+    dada = a[7:].strip().encode()
+    ok = False
+    for c in claves():   # sin cortar al acertar: mismo tiempo con cualquier clave
+        ok = hmac.compare_digest(dada, c) or ok
+    return ok
+
+
+# ---------------------------------------------------------------- base de los chats
+
+class Base:
+    """Un registro por conversación (c), mensaje (m) o grupo (g), con una huella de su contenido y
+    el número de cambio (seq) en que llegó. Los equipos piden «lo que cambió desde el número N»."""
+
+    def __init__(self, carpeta):
+        os.makedirs(carpeta, mode=0o700, exist_ok=True)
+        os.chmod(carpeta, 0o700)
+        self.carpeta = carpeta
+        self.ruta = os.path.join(carpeta, "chats.sqlite")
+        self.c = sqlite3.connect(self.ruta, check_same_thread=False, isolation_level=None)
+        os.chmod(self.ruta, 0o600)
+        self.c.execute("PRAGMA journal_mode=WAL")
+        self.c.execute("PRAGMA synchronous=NORMAL")
+        self.c.execute("""CREATE TABLE IF NOT EXISTS registros (
+            tipo TEXT NOT NULL, id TEXT NOT NULL, datos TEXT, huella TEXT NOT NULL,
+            borrado INTEGER NOT NULL DEFAULT 0, seq INTEGER NOT NULL, cambiado REAL NOT NULL,
+            equipo TEXT, PRIMARY KEY (tipo, id))""")
+        self.c.execute("CREATE INDEX IF NOT EXISTS registros_seq ON registros (seq)")
+        self.c.execute("CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT)")
+        fila = self.c.execute("SELECT v FROM ajustes WHERE k='id'").fetchone()
+        if fila:
+            self.id = fila[0]
+        else:
+            self.id = secrets.token_hex(8)
+            self.c.execute("INSERT INTO ajustes (k, v) VALUES ('id', ?)", (self.id,))
+        self.seq = self.c.execute("SELECT COALESCE(MAX(seq), 0) FROM registros").fetchone()[0]
+        self.candado = threading.Lock()
+        self.cambio = threading.Condition(self.candado)
+
+    def resumen(self):
+        with self.candado:
+            n = dict(self.c.execute(
+                "SELECT tipo, COUNT(*) FROM registros WHERE borrado=0 GROUP BY tipo").fetchall())
+        return {"base": self.id, "seq": self.seq, "conversaciones": n.get("c", 0),
+                "mensajes": n.get("m", 0), "grupos": n.get("g", 0)}
+
+    def subir(self, cambios, equipo):
+        ahora = time.time()
+        with self.cambio:
+            nuevos = 0
+            self.c.execute("BEGIN")
+            try:
+                for ch in cambios:
+                    tipo, rid, huella = ch.get("tipo"), ch.get("id"), ch.get("huella")
+                    borrado = 1 if ch.get("borrado") else 0
+                    if tipo not in ("c", "m", "g") or not isinstance(rid, str) or not rid \
+                            or len(rid) > 300 or not isinstance(huella, str) or len(huella) > 100:
+                        raise ValueError("cambio mal formado")
+                    fila = self.c.execute("SELECT huella, borrado FROM registros WHERE tipo=? AND id=?",
+                                          (tipo, rid)).fetchone()
+                    if fila and fila[0] == huella and fila[1] == borrado:
+                        continue
+                    self.seq += 1
+                    nuevos += 1
+                    if borrado:
+                        # El contenido se queda (se puede recuperar); los equipos lo borran.
+                        if fila:
+                            self.c.execute("UPDATE registros SET borrado=1, huella=?, seq=?, cambiado=?, equipo=?"
+                                           " WHERE tipo=? AND id=?", (huella, self.seq, ahora, equipo, tipo, rid))
+                        else:
+                            self.c.execute("INSERT INTO registros VALUES (?, ?, NULL, ?, 1, ?, ?, ?)",
+                                           (tipo, rid, huella, self.seq, ahora, equipo))
+                    else:
+                        datos = ch.get("datos")
+                        if not isinstance(datos, dict):
+                            raise ValueError("cambio sin datos")
+                        self.c.execute("INSERT OR REPLACE INTO registros VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+                                       (tipo, rid, json.dumps(datos, ensure_ascii=True, separators=(",", ":")),
+                                        huella, self.seq, ahora, equipo))
+                self.c.execute("COMMIT")
+            except Exception:
+                self.c.execute("ROLLBACK")
+                self.seq = self.c.execute("SELECT COALESCE(MAX(seq), 0) FROM registros").fetchone()[0]
+                raise
+            if nuevos:
+                self.cambio.notify_all()
+            return nuevos
+
+    def bajar(self, desde, equipo):
+        with self.candado:
+            filas = self.c.execute(
+                "SELECT tipo, id, huella, borrado, seq, equipo, CASE WHEN borrado=0 AND (equipo IS NULL OR equipo<>?)"
+                " THEN datos END FROM registros WHERE seq>? ORDER BY seq LIMIT 5000",
+                # Desde 0 (un equipo que empieza de cero) se manda todo, también lo que subió él mismo.
+                (equipo if (equipo and desde > 0) else "", desde)).fetchall()
+            seq = self.seq
+        cambios, tam, hasta = [], 0, desde
+        for tipo, rid, huella, borrado, s, eq, datos in filas:
+            item = {"tipo": tipo, "id": rid, "huella": huella, "borrado": borrado}
+            if datos is not None:
+                item["datos"] = json.loads(datos)
+                tam += len(datos)
+            elif not borrado:
+                item["propio"] = 1      # lo subió este mismo equipo: ya lo tiene
+            cambios.append(item)
+            hasta = s
+            if tam >= TOPE_BAJADA:
+                break
+        return {"base": self.id, "cambios": cambios, "hasta": hasta, "mas": hasta < seq, "seq": seq}
+
+    def esperar(self, desde, segundos):
+        with self.cambio:
+            self.cambio.wait_for(lambda: self.seq > desde, timeout=segundos)
+            return {"base": self.id, "seq": self.seq}
+
+    def copia_del_dia(self):
+        """Una copia por día en estado/chats/copias/ (se quedan las últimas COPIAS)."""
+        carpeta = os.path.join(self.carpeta, "copias")
+        os.makedirs(carpeta, mode=0o700, exist_ok=True)
+        destino = os.path.join(carpeta, "chats-%s.sqlite" % time.strftime("%Y-%m-%d"))
+        if os.path.exists(destino):
+            return
+        temporal = destino + ".tmp"
+        with self.candado:
+            d = sqlite3.connect(temporal)
+            try:
+                self.c.backup(d)
+            finally:
+                d.close()
+        os.chmod(temporal, 0o600)
+        os.replace(temporal, destino)
+        viejas = sorted(f for f in os.listdir(carpeta) if f.startswith("chats-") and f.endswith(".sqlite"))
+        for f in viejas[:-COPIAS]:
+            try:
+                os.remove(os.path.join(carpeta, f))
+            except OSError:
+                pass
+        log("copia del día guardada:", destino)
+
+
+# ---------------------------------------------------------------- la página con el guardado
+
+def motor_get(ruta):
+    """GET al motor. Devuelve (estado, cabeceras, cuerpo sin comprimir)."""
+    c = http.client.HTTPConnection(HOST, PUERTO_MOTOR, timeout=30)
+    try:
+        # El motor sirve su página comprimida y la niega (415) a quien no acepte gzip.
+        c.request("GET", ruta, headers={"Accept-Encoding": "gzip"})
+        r = c.getresponse()
+        cuerpo = r.read()
+        if (r.getheader("Content-Encoding") or "").lower() == "gzip":
+            cuerpo = gzip.decompress(cuerpo)
+        return r.status, r.getheaders(), cuerpo
+    finally:
+        c.close()
+
+
+def buscar_clase(js, marca):
+    """Nombre de la clase en cuyo cuerpo está «marca» (la última clase que empieza antes)."""
+    p = js.find(marca)
+    if p < 0 or js.find(marca, p + 1) >= 0:
+        raise LookupError("no encuentro una sola vez: " + marca)
+    clases = list(re.finditer(r"class ([\w$]+)(?: extends [\w$.]+)?\{", js[:p]))
+    if not clases:
+        raise LookupError("sin clase para: " + marca)
+    return clases[-1].group(1)
+
+
+def exponer(js, clase, nombre):
+    """Tras «const X=new Clase;» agrega globalThis.__iaLocal.<nombre>=X."""
+    patron = re.compile(r"const ([\w$]+)=new " + re.escape(clase) + r"(\(\))?;")
+    hallados = patron.findall(js)
+    if len(hallados) != 1:
+        raise LookupError("%s: %d instancias de %s" % (nombre, len(hallados), clase))
+    m = patron.search(js)
+    agregado = "(globalThis.__iaLocal||(globalThis.__iaLocal={})).%s=%s;" % (nombre, m.group(1))
+    return js[:m.end()] + agregado + js[m.end():]
+
+
+def parchear_codigo(js):
+    """Deja a mano de ia-chats.js la base del navegador y los almacenes de conversaciones, grupos y chat."""
+    m = re.search(r"class ([\w$]+) extends [\w$]+\{\[[\w$]+\.conversations\];", js)
+    if not m:
+        raise LookupError("no encuentro la base del navegador (Dexie)")
+    js = exponer(js, m.group(1), "db")
+    js = exponer(js, buscar_clase(js, "async loadConversations(){"), "conv")
+    js = exponer(js, buscar_clase(js, "async reload(){this.groups=await"), "grupos")
+    js = exponer(js, buscar_clase(js, "isChatLoadingInternal(e){"), "chat")
+    return js
+
+
+class Pagina:
+    def __init__(self):
+        self.candado = threading.Lock()
+        self.codigos = {}     # nombre original -> (nombre nuevo, js, js comprimido) o None si no se pudo
+
+    def huella_js(self):
+        try:
+            with open(JS, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()[:12]
+        except OSError:
+            return None
+
+    def codigo(self, original):
+        with self.candado:
+            if original in self.codigos:
+                return self.codigos[original]
+        st, _, cuerpo = motor_get("/_app/immutable/" + original)
+        if st != 200:
+            return None   # sin guardar en la caché: se reintenta en la próxima visita
+        try:
+            nuevo_js = parchear_codigo(cuerpo.decode("utf-8")).encode("utf-8")
+            base = original[:-3] if original.endswith(".js") else original
+            nombre = "%s.ia-chats-%s.js" % (base, hashlib.sha256(nuevo_js).hexdigest()[:8])
+            res = (nombre, nuevo_js, gzip.compress(nuevo_js, 6))
+            log("código de la página preparado:", nombre)
+        except LookupError as e:
+            log("AVISO: no pude engancharme en el código de la página (%s): se sirve sin guardar los chats" % e)
+            res = None
+        with self.candado:
+            self.codigos[original] = res
+        return res
+
+    def por_nombre(self, nombre):
+        with self.candado:
+            for res in self.codigos.values():
+                if res and res[0] == nombre:
+                    return res
+        return None
+
+    def indice(self):
+        """La página del motor con el código cambiado y ia-chats.js. Devuelve (estado, html, info)."""
+        st, cab, html = motor_get("/")
+        if st != 200:
+            return st, cab, html, None
+        texto = html.decode("utf-8")
+        m = re.search(r"\./_app/immutable/(bundle\.[\w-]+\.js)", texto)
+        hj = self.huella_js()
+        res = self.codigo(m.group(1)) if m else None
+        if not m or not res or not hj:
+            if not m:
+                log("AVISO: la página del motor no tiene el código donde lo espero: se sirve sin guardar los chats")
+            return st, cab, html, None
+        texto = texto.replace("./_app/immutable/" + m.group(1), "./_app/immutable/" + res[0])
+        etiqueta = '<script src="./ia-chats.js?v=%s" defer></script>' % hj
+        if "</head>" in texto:
+            texto = texto.replace("</head>", "\t" + etiqueta + "\n\t</head>", 1)
+        else:
+            texto += etiqueta
+        return st, cab, texto.encode("utf-8"), (m.group(1), res[0], hj)
+
+    def sw(self):
+        """El service worker del motor: guarda en el teléfono la página nueva en vez de la de siempre."""
+        st, cab, js = motor_get("/sw.js")
+        if st != 200:
+            return st, cab, js
+        try:
+            _, _, html, info = self.indice()
+        except OSError:
+            info = None
+        if not info:
+            return st, cab, js
+        texto = js.decode("utf-8")
+        original, nuevo, _ = info
+        revision = hashlib.md5(html).hexdigest()
+        texto2, n = re.subn(r'\{url:"\./",revision:"[0-9a-f]+"\}', '{url:"./",revision:"%s"}' % revision, texto)
+        if n != 1:
+            log("AVISO: no encuentro la página en sw.js: el teléfono podría seguir con la de antes")
+            return st, cab, js
+        texto2 = texto2.replace("_app/immutable/" + original, "_app/immutable/" + nuevo)
+        return st, cab, (SW_AGREGADO + texto2).encode("utf-8")
+
+
+# Va delante del service worker del motor. Sin esto, un teléfono que ya tenía guardada la página de
+# antes la sigue enseñando y solo cambia si tocas «Update available › Reload». Así: la copia nueva
+# se pone al momento y recarga una vez las páginas abiertas que aún no guardan los chats (las que
+# ya lo hacen contestan «sí» y no se tocan, para no cortar una respuesta a medias).
+# La recarga va FUERA de la activación: dentro, la página nueva espera a que termine la activación
+# y la activación a la página nueva (se traba; pasó en la prueba del 15-dic).
+SW_AGREGADO = """self.addEventListener("install",()=>self.skipWaiting());
+self.addEventListener("activate",e=>{e.waitUntil(self.clients.claim());setTimeout(async()=>{
+for(const c of await self.clients.matchAll({type:"window"})){new Promise(r=>{const m=new MessageChannel(),
+t=setTimeout(()=>r(!1),2000);m.port1.onmessage=()=>{clearTimeout(t);r(!0)};try{c.postMessage({iaChats:"hola"},[m.port2])}catch(_){r(!1)}})
+.then(ok=>{if(!ok&&c.navigate)c.navigate(c.url).catch(()=>{})})}},500)});
+"""
+
+
+# ---------------------------------------------------------------- servidor
+
+def acepta_gzip(cabeceras):
+    return "gzip" in (cabeceras.get("Accept-Encoding") or "").lower()
+
+
+class Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "ia-local-pagina"
+    sys_version = ""
+
+    def log_message(self, formato, *args):
+        pass
+
+    def do_GET(self):
+        self.atender()
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_HEAD = do_GET
+
+    # -- respuestas
+
+    def responder(self, estado, cuerpo, tipo, extra=None, comprimido=None):
+        self.send_response(estado)
+        self.send_header("Content-Type", tipo)
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        if comprimido is not None and acepta_gzip(self.headers):
+            cuerpo = comprimido
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(cuerpo)
+
+    def json(self, estado, obj):
+        cuerpo = json.dumps(obj, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+        comprimido = gzip.compress(cuerpo, 5) if len(cuerpo) > 4096 else None
+        self.responder(estado, cuerpo, "application/json; charset=utf-8", {"Cache-Control": "no-store"}, comprimido)
+
+    def leer_cuerpo(self):
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            partes, total = [], 0
+            while True:
+                linea = self.rfile.readline(1024)
+                n = int(linea.split(b";")[0].strip() or b"0", 16)
+                if n == 0:
+                    while self.rfile.readline(1024) not in (b"\r\n", b"\n", b""):
+                        pass
+                    break
+                total += n
+                if total > TOPE_CUERPO:
+                    raise ValueError("demasiado grande")
+                partes.append(self.rfile.read(n))
+                self.rfile.readline(1024)
+            return b"".join(partes)
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > TOPE_CUERPO:
+            raise ValueError("demasiado grande")
+        return self.rfile.read(n) if n > 0 else None
+
+    # -- reparto
+
+    def atender(self):
+        ruta = urlsplit(self.path).path
+        self.cabeceras_enviadas = False
+        try:
+            if ruta.startswith(PREFIJO):
+                return self.chats(ruta[len(PREFIJO):])
+            if self.command in ("GET", "HEAD"):
+                if ruta in ("/", "/index.html"):
+                    return self.servir_indice()
+                if ruta == "/sw.js":
+                    return self.servir_sw()
+                if ruta == "/ia-chats.js":
+                    return self.servir_js()
+                if ruta.startswith("/_app/immutable/") and ".ia-chats-" in ruta:
+                    return self.servir_codigo(ruta[len("/_app/immutable/"):])
+            return self.pasar()
+        except (BrokenPipeError, ConnectionResetError, socket.timeout):
+            self.close_connection = True
+        except (ConnectionRefusedError, http.client.HTTPException, OSError) as e:
+            self.close_connection = True
+            if getattr(self, "cabeceras_enviadas", False):
+                return   # se cortó a media respuesta: solo se cierra
+            log("el motor no contesta (%s %s): %s" % (self.command, ruta, e))
+            try:
+                self.json(502, {"error": {"message": "La IA no contesta: ¿está prendida?", "code": 502}})
+            except OSError:
+                self.close_connection = True
+
+    def servir_indice(self):
+        st, cab, html, _ = PAGINA.indice()
+        if st != 200:
+            return self.responder(st, html, dict(cab).get("Content-Type", "text/plain"))
+        self.responder(200, html, "text/html; charset=utf-8", {"Cache-Control": "no-cache"})
+
+    def servir_sw(self):
+        st, cab, js = PAGINA.sw()
+        self.responder(st, js, "application/javascript", {"Cache-Control": "no-cache"})
+
+    def servir_js(self):
+        try:
+            with open(JS, "rb") as f:
+                js = f.read()
+        except OSError:
+            return self.json(404, {"error": {"message": "falta ia-chats.js", "code": 404}})
+        self.responder(200, js, "application/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
+
+    def servir_codigo(self, nombre):
+        res = PAGINA.por_nombre(nombre)
+        if not res:
+            # Aún no se preparó (la Mac se reinició, por ejemplo): se prepara mirando la página.
+            PAGINA.indice()
+            res = PAGINA.por_nombre(nombre)
+        if not res:
+            return self.json(404, {"error": {"message": "no existe", "code": 404}})
+        self.responder(200, res[1], "application/javascript",
+                       {"Cache-Control": "public, max-age=31536000, immutable"}, res[2])
+
+    # -- chats
+
+    def chats(self, que):
+        if not autorizado(self.headers):
+            # el cuerpo de un envío sin clave no se lee: se cierra la conexión
+            self.close_connection = True
+            return self.json(401, {"error": {"message": "Falta la clave", "code": 401}})
+        args = parse_qs(urlsplit(self.path).query)
+
+        def num(nombre):
+            try:
+                return max(0, int(args.get(nombre, ["0"])[0]))
+            except ValueError:
+                return 0
+
+        equipo = (args.get("equipo", [""])[0])[:80]
+        if que == "estado" and self.command == "GET":
+            return self.json(200, BASE.resumen())
+        if que == "bajar" and self.command == "GET":
+            return self.json(200, BASE.bajar(num("desde"), equipo))
+        if que == "esperar" and self.command == "GET":
+            return self.json(200, BASE.esperar(num("desde"), ESPERA_MAX))
+        if que == "subir" and self.command == "POST":
+            try:
+                cuerpo = json.loads(self.leer_cuerpo() or b"{}")
+                if not isinstance(cuerpo, dict) or not isinstance(cuerpo.get("cambios"), list):
+                    raise ValueError("sin cambios")
+            except ValueError as e:
+                self.close_connection = True
+                return self.json(400, {"error": {"message": str(e), "code": 400}})
+            if cuerpo.get("base") and cuerpo.get("base") != BASE.id:
+                return self.json(409, {"error": {"message": "otra base", "code": 409}, "base": BASE.id})
+            try:
+                nuevos = BASE.subir(cuerpo["cambios"], str(cuerpo.get("equipo") or equipo)[:80])
+            except ValueError as e:
+                return self.json(400, {"error": {"message": str(e), "code": 400}})
+            return self.json(200, {"base": BASE.id, "seq": BASE.seq, "nuevos": nuevos})
+        return self.json(404, {"error": {"message": "no existe", "code": 404}})
+
+    # -- todo lo demás, al motor
+
+    def pasar(self):
+        cuerpo = self.leer_cuerpo()
+        cab = {}
+        for k, v in self.headers.items():
+            if k.lower() not in SALTO and k.lower() != "content-length":
+                cab[k] = v
+        if cuerpo is not None:
+            cab["Content-Length"] = str(len(cuerpo))
+        motor = http.client.HTTPConnection(HOST, PUERTO_MOTOR)   # sin tiempo límite: leer puede tardar minutos
+        vigia = threading.Event()
+        try:
+            motor.request(self.command, self.path, body=cuerpo, headers=cab)
+            # Si quien pidió se va (cerró la página o tocó «parar»), se corta también con el motor,
+            # para que deje de trabajar. Se mira mientras el motor piensa y mientras contesta.
+            threading.Thread(target=self.vigilar_cliente, args=(motor, vigia), daemon=True).start()
+            r = motor.getresponse()
+            self.cabeceras_enviadas = True
+            self.send_response(r.status, r.reason)
+            for k, v in r.getheaders():
+                if k.lower() not in SALTO and k.lower() != "content-length":
+                    self.send_header(k, v)
+            largo = r.getheader("Content-Length")
+            if self.command == "HEAD" or r.status in (204, 304) or r.status < 200:
+                if largo is not None:
+                    self.send_header("Content-Length", largo)
+                self.end_headers()
+                return
+            if largo is not None and not r.chunked:
+                self.send_header("Content-Length", largo)
+                self.end_headers()
+                while True:
+                    d = r.read(65536)
+                    if not d:
+                        break
+                    self.wfile.write(d)
+            else:
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                while True:
+                    d = r.read1(65536)
+                    if not d:
+                        break
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(d), d))
+                self.wfile.write(b"0\r\n\r\n")
+        finally:
+            vigia.set()
+            motor.close()
+
+    def vigilar_cliente(self, motor, fin):
+        s = self.connection
+        while not fin.is_set():
+            try:
+                listo, _, _ = select.select([s], [], [], 1.0)
+                if listo:
+                    if s.recv(1, socket.MSG_PEEK) == b"":
+                        break
+                    fin.wait(1.0)   # llegó otra cosa por la misma conexión: no es un cierre
+            except (OSError, ValueError):
+                break
+        else:
+            return
+        if not fin.is_set():
+            try:
+                if motor.sock:
+                    motor.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+    def handle_error(self, request, client_address):
+        # Una página que se cierra de golpe no es un fallo: no se anota.
+        e = sys.exc_info()[1]
+        if isinstance(e, (ConnectionResetError, BrokenPipeError, socket.timeout)):
+            return
+        log("fallo atendiendo a %s: %r" % (client_address[0], e))
+
+
+def copias_cada_hora():
+    while True:
+        try:
+            BASE.copia_del_dia()
+        except Exception as e:  # una copia fallida no para la página
+            log("no pude guardar la copia del día:", e)
+        time.sleep(3600)
+
+
+def main():
+    global BASE, PAGINA
+    BASE = Base(CARPETA_CHATS)
+    PAGINA = Pagina()
+    srv = Servidor((HOST, PUERTO), Manejador)
+
+    def parar(*_):
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, parar)
+    signal.signal(signal.SIGINT, parar)
+    threading.Thread(target=copias_cada_hora, daemon=True).start()
+    r = BASE.resumen()
+    log("escucha en %s:%d -> motor %d; chats en %s (%d conversaciones)" % (
+        HOST, PUERTO, PUERTO_MOTOR, BASE.ruta, r["conversaciones"]))
+    try:
+        srv.serve_forever(poll_interval=0.5)
+    finally:
+        srv.server_close()
+        with BASE.candado:
+            BASE.c.close()
+        log("apagada")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

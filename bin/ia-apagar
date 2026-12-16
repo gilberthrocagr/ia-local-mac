@@ -27,6 +27,7 @@ if [ -n "$VPID" ] && ps -p "$VPID" -o command= 2>/dev/null | /usr/bin/grep -qF "
 fi
 rm -f "$IA_PID_VIGIA"
 rm -f "$IA_SESIONES"/* "$IA_ESTADO"/aider-*.env 2>/dev/null
+ia_pagina_parar   # la página con los chats (los chats se quedan guardados)
 
 if [ "$TOMADO" = 1 ]; then ia_candado_soltar; else rm -rf "$IA_CANDADO"; fi
 
