@@ -16,6 +16,7 @@ source "$RAIZ/config.sh"
 source "$RAIZ/lib/comun.sh"
 
 INTERVALO="${IA_IPHONE_INTERVALO:-15}"
+IA_REPOSO_SEGUNDOS="$IA_IPHONE_REPOSO_SEGUNDOS"   # el motor que prende este guardián suelta la RAM más tarde
 MI_MARCA="$$|$(ia_arranque_de $$)"
 DESPIERTA_PID=""
 

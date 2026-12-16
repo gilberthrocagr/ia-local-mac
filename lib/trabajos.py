@@ -1,0 +1,442 @@
+# El trabajo en segundo plano: cuando la IA usa herramientas, lo dirige esta Mac, no la página.
+#
+# La página (llama-ui) hace el trabajo ella misma: la IA pide una orden, la página la manda a ejecutar
+# y le devuelve el resultado. Si cierras Safari, nadie da el paso siguiente y todo se para.
+# Aquí lo hace la Mac: con cada pedido que trae herramientas y un chat (X-Conversation-Id),
+# lib/pagina.py arranca un Trabajo que habla con el motor, ejecuta las órdenes en el motor (/tools)
+# y sigue hasta que la IA termina, esté la página abierta o no.
+#
+# A la página le llega UNA respuesta larga: lo que la IA piensa y escribe, y cada orden con un trozo
+# de su resultado. Sin las órdenes en sí, para que la página no las ejecute otra vez. Si la página se
+# va, el trabajo sigue; al volver la pide de nuevo (/v1/stream?conv_id=…&from=…) y recibe lo que le
+# faltó. Para el siguiente mensaje, pagina.py cambia esa respuesta por las órdenes de verdad
+# (desplegar), así la IA ve lo que hizo como si lo hubiera hecho la página.
+#
+# Solo usa lo que trae Python. Escrito para el python3 de macOS (3.9).
+
+import http.client
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+
+MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 100)   # como «Agentic turns» de la página
+GUARDAR_SEGUNDOS = 2 * 3600     # cuánto se guarda la respuesta de un trabajo terminado para retomarla
+PING = b": ping\n\n"            # la página ignora estas líneas; mantienen viva la conexión
+
+# Cómo se ve cada orden en la respuesta: icono, verbo y qué argumento enseñar.
+ORDENES = {
+    "exec_shell_command": ("▶", "Ejecuta", "command"),
+    "read_file": ("📄", "Lee", "path"),
+    "write_file": ("✏️", "Escribe", "path"),
+    "edit_file": ("✏️", "Edita", "path"),
+    "file_glob_search": ("🔎", "Busca archivos en", "path"),
+    "grep_search": ("🔎", "Busca", "pattern"),
+    "get_info": ("ℹ️", "Mira la Mac", None),
+    "get_datetime": ("🕐", "Mira la fecha y hora", None),
+}
+CON_SALIDA = {"exec_shell_command", "grep_search", "file_glob_search"}
+
+
+def conversacion(valor):
+    """El chat de un X-Conversation-Id o de un conv_id («chat» o «chat::modelo»)."""
+    return (valor or "").split("::")[0].strip()[:200]
+
+
+def es_trabajo(cabeceras, cuerpo):
+    """Un pedido de chat con herramientas, en un chat, que va contestando de a poco."""
+    return (isinstance(cuerpo, dict) and cuerpo.get("stream") is True and bool(cuerpo.get("tools"))
+            and isinstance(cuerpo.get("messages"), list) and bool(conversacion(cabeceras.get("X-Conversation-Id"))))
+
+
+def corto(texto, n):
+    texto = str(texto)
+    return texto if len(texto) <= n else texto[:n] + "…"
+
+
+def en_linea(texto):
+    texto = corto(" ⏎ ".join(str(texto).splitlines()) or " ", 300)
+    return "`` %s ``" % texto if "`" in texto else "`%s`" % texto
+
+
+def bloque(texto, lineas=12, letras=1200):
+    filas = str(texto).rstrip("\n").splitlines()
+    resto = len(filas) - lineas
+    texto = "\n".join(filas[:lineas])
+    if len(texto) > letras:
+        texto = texto[:letras] + "…"
+    if resto > 0:
+        texto += "\n… (%d líneas más)" % resto
+    return "\n```\n%s\n```\n\n" % (texto.replace("```", "ˋˋˋ") or "(sin salida)")
+
+
+def encabezado(nombre, args):
+    icono, verbo, clave = ORDENES.get(nombre, ("🔧", nombre, None))
+    if clave and isinstance(args, dict) and args.get(clave) not in (None, ""):
+        que = args[clave]
+        if nombre == "grep_search" and args.get("path"):
+            return "\n\n%s **%s** %s en %s\n" % (icono, verbo, en_linea(que), en_linea(args["path"]))
+        return "\n\n%s **%s** %s\n" % (icono, verbo, en_linea(que))
+    if nombre not in ORDENES and args:
+        return "\n\n%s **%s** %s\n" % (icono, verbo, en_linea(json.dumps(args, ensure_ascii=False)))
+    return "\n\n%s **%s**\n" % (icono, verbo)
+
+
+def pie(nombre, resultado, bien):
+    if not bien:
+        return "\n> ⚠️ %s\n\n" % corto(" ".join(str(resultado).split()), 400)
+    if nombre in CON_SALIDA:
+        return bloque(resultado)
+    if nombre == "read_file":
+        return "\n_(%d líneas)_\n\n" % len(str(resultado).splitlines())
+    if nombre in ("write_file", "edit_file"):
+        return "\n_listo_\n\n"
+    return bloque(resultado, 6, 600)
+
+
+def fecha_y_hora():
+    """Lo mismo que da la página con get_datetime."""
+    t = time.time()
+    local = time.localtime(t)
+    desfase = local.tm_gmtoff
+    signo = "+" if desfase >= 0 else "-"
+    desfase = abs(desfase) // 60
+    zona = "UTC"
+    try:
+        zona = os.path.realpath("/etc/localtime").split("zoneinfo/", 1)[1]
+    except (IndexError, OSError):
+        pass
+    return json.dumps({"result": time.strftime("%Y-%m-%dT%H:%M:%S", local) + "%s%02d:%02d" % (signo, desfase // 60, desfase % 60),
+                       "timezone": zona})
+
+
+class Despierta:
+    """Mientras haya trabajos, la Mac no se duerme sola (también con batería; con la tapa cerrada, sí)."""
+
+    def __init__(self):
+        self.n = 0
+        self.proceso = None
+        self.candado = threading.Lock()
+
+    def mas(self):
+        with self.candado:
+            self.n += 1
+            if self.n == 1 and self.proceso is None and os.path.exists("/usr/bin/caffeinate"):
+                try:
+                    self.proceso = subprocess.Popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+                                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                                    stderr=subprocess.DEVNULL)
+                except OSError:
+                    self.proceso = None
+
+    def menos(self):
+        with self.candado:
+            self.n = max(0, self.n - 1)
+            if self.n == 0 and self.proceso is not None:
+                self.proceso.terminate()
+                try:
+                    self.proceso.wait(5)
+                except subprocess.TimeoutExpired:
+                    self.proceso.kill()
+                self.proceso = None
+
+
+DESPIERTA = Despierta()
+
+
+class Cancelado(Exception):
+    pass
+
+
+class Trabajo:
+    def __init__(self, conv, cuerpo, autorizacion, cwd, host, puerto, log, al_terminar):
+        self.conv = conv
+        self.cuerpo = cuerpo
+        self.autorizacion = autorizacion
+        self.cwd = cwd
+        self.host = host
+        self.puerto = puerto
+        self.log = log
+        self.al_terminar = al_terminar
+        self.buf = bytearray()
+        self.cond = threading.Condition()
+        self.listo = False
+        self.empezo = time.time()
+        self.termino = None
+        self.ultimo = time.time()
+        self.cancelado = threading.Event()
+        self.conexion = None
+        self.contenido = []      # lo que la página va juntando como texto de la respuesta
+        self.nuevos = []         # los mensajes de verdad (con las órdenes) que agregó el trabajo
+        self.ordenes = 0
+        self.razono = False
+        self.id = None
+        self.modelo = None
+        self.creado = int(time.time())
+
+    # -- lo que va recibiendo la página
+
+    def poner(self, datos):
+        with self.cond:
+            self.buf += datos
+            self.ultimo = time.time()
+            self.cond.notify_all()
+
+    def emitir(self, obj):
+        self.poner(b"data: " + json.dumps(obj, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n\n")
+
+    def trozo(self, delta, fin=None, extra=None):
+        obj = {"choices": [{"finish_reason": fin, "index": 0, "delta": delta}], "created": self.creado,
+               "id": self.id or "chatcmpl-mac", "model": self.modelo or "", "object": "chat.completion.chunk"}
+        if extra:
+            obj.update(extra)
+        self.emitir(obj)
+
+    def texto(self, s):
+        if s:
+            self.contenido.append(s)
+            self.trozo({"content": s})
+
+    def latir(self):
+        while True:
+            time.sleep(1)
+            with self.cond:
+                if self.listo:
+                    return
+                if time.time() - self.ultimo >= 1:
+                    self.buf += PING
+                    self.ultimo = time.time()
+                    self.cond.notify_all()
+
+    # -- arrancar y parar
+
+    def empezar(self):
+        threading.Thread(target=self.correr, daemon=True).start()
+        threading.Thread(target=self.latir, daemon=True).start()
+
+    def cancelar(self):
+        if self.listo:
+            return
+        self.cancelado.set()
+        c = self.conexion
+        try:
+            if c is not None and c.sock is not None:
+                c.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def resumen(self, pedido):
+        return {"conversation_id": pedido, "is_done": self.listo, "total_bytes": len(self.buf),
+                "started_at": int(self.empezo), "completed_at": int(self.termino) if self.termino else None}
+
+    # -- el motor
+
+    def motor(self, ruta, cuerpo, extra=None):
+        if self.cancelado.is_set():
+            raise Cancelado()
+        c = http.client.HTTPConnection(self.host, self.puerto)   # sin tiempo límite: puede tardar minutos
+        self.conexion = c
+        cab = {"Authorization": self.autorizacion, "Content-Type": "application/json",
+               "Content-Length": str(len(cuerpo))}
+        cab.update(extra or {})
+        try:
+            c.request("POST", ruta, body=cuerpo, headers=cab)
+            return c, c.getresponse()
+        except (OSError, http.client.HTTPException):
+            c.close()
+            if self.cancelado.is_set():
+                raise Cancelado()
+            raise
+
+    def turno(self, mensajes, paso):
+        """Un turno de la IA: pasa a la página lo que piensa y escribe; devuelve su mensaje y sus órdenes."""
+        cuerpo = dict(self.cuerpo, messages=mensajes, stream=True)
+        c, r = self.motor("/v1/chat/completions", json.dumps(cuerpo, ensure_ascii=True).encode("ascii"))
+        try:
+            if r.status != 200:
+                msg = r.read(8000).decode("utf-8", "replace")
+                try:
+                    msg = json.loads(msg)["error"]["message"]
+                except (ValueError, KeyError, TypeError):
+                    pass
+                self.texto("\n\n⚠️ La IA dio un error (%d): %s\n" % (r.status, corto(msg, 500)))
+                return None, None, None
+            escrito, pensado, llamadas, final = [], [], {}, None
+            primero_pensado = True
+            while True:
+                try:
+                    linea = r.readline()
+                except (OSError, http.client.HTTPException, ValueError):
+                    if self.cancelado.is_set():
+                        raise Cancelado()
+                    raise
+                if not linea:
+                    if self.cancelado.is_set():
+                        raise Cancelado()
+                    break
+                linea = linea.strip()
+                if not linea.startswith(b"data:"):
+                    continue
+                dato = linea[5:].strip()
+                if dato == b"[DONE]":
+                    break
+                try:
+                    obj = json.loads(dato)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                if self.id is None and obj.get("id"):
+                    self.id = obj.get("id")
+                if obj.get("model"):
+                    self.modelo = obj["model"]
+                elecciones = obj.get("choices")
+                if not elecciones:
+                    self.emitir(obj)    # tiempos o avance de lectura
+                    continue
+                ch = elecciones[0]
+                delta = ch.get("delta")
+                if not isinstance(delta, dict):
+                    delta = ch["delta"] = {}
+                tenia_ordenes = bool(delta.get("tool_calls"))
+                for ll in delta.pop("tool_calls", None) or []:
+                    i = ll.get("index", len(llamadas))
+                    a = llamadas.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    if ll.get("id"):
+                        a["id"] = ll["id"]
+                    f = ll.get("function") or {}
+                    if f.get("name"):
+                        a["function"]["name"] = f["name"]
+                    if f.get("arguments"):
+                        a["function"]["arguments"] += f["arguments"]
+                if delta.get("content"):
+                    escrito.append(delta["content"])
+                    self.contenido.append(delta["content"])
+                if delta.get("reasoning_content"):
+                    pensado.append(delta["reasoning_content"])
+                    if primero_pensado and self.razono:
+                        delta["reasoning_content"] = "\n\n" + delta["reasoning_content"]
+                    primero_pensado = False
+                    self.razono = True
+                hay_texto = any(delta.get(k) for k in ("content", "reasoning_content"))
+                fin = ch.get("finish_reason")
+                if fin:
+                    if llamadas or fin == "tool_calls":
+                        ch["finish_reason"] = None
+                    else:
+                        # el último trozo (con «stop» y los tiempos) se manda al terminar todo
+                        final = json.loads(json.dumps(obj))
+                        final["choices"][0]["delta"] = {}
+                        if not hay_texto:
+                            continue
+                        ch["finish_reason"] = None
+                if not hay_texto and not any(k in obj for k in ("timings", "prompt_progress")) \
+                        and (paso > 0 or tenia_ordenes):
+                    continue          # nada que enseñar: «empieza la respuesta» de otro turno, o solo órdenes
+                self.emitir(obj)
+        finally:
+            c.close()
+            self.conexion = None
+        mensaje = {"role": "assistant", "content": "".join(escrito)}
+        if pensado:
+            mensaje["reasoning_content"] = "".join(pensado)
+        ordenes = [llamadas[i] for i in sorted(llamadas)]
+        for n, ll in enumerate(ordenes):
+            if not ll["id"]:
+                ll["id"] = "mac-%d-%d-%d" % (self.creado, paso, n)
+        if ordenes:
+            mensaje["tool_calls"] = ordenes
+        return mensaje, ordenes, final
+
+    def herramienta(self, ll):
+        nombre = ll["function"]["name"]
+        try:
+            args = json.loads(ll["function"]["arguments"] or "{}")
+            if not isinstance(args, dict):
+                raise ValueError("no es un objeto")
+        except ValueError as e:
+            self.texto(encabezado(nombre, None))
+            res = "Error: los argumentos de la orden no son JSON válido (%s)" % e
+            self.texto(pie(nombre, res, False))
+            return res
+        self.texto(encabezado(nombre, args))
+        self.ordenes += 1
+        if nombre == "get_datetime":
+            res, bien = fecha_y_hora(), True
+        else:
+            extra = {"x-tool-cwd": self.cwd} if self.cwd else None
+            c, r = self.motor("/tools", json.dumps({"tool": nombre, "params": args}, ensure_ascii=True).encode("ascii"), extra)
+            try:
+                datos = r.read()
+            except (OSError, http.client.HTTPException):
+                if self.cancelado.is_set():
+                    raise Cancelado()
+                raise
+            finally:
+                c.close()
+                self.conexion = None
+            try:
+                d = json.loads(datos or b"{}")
+            except ValueError:
+                d = {"error": datos.decode("utf-8", "replace")[:2000] or "respuesta vacía"}
+            if r.status != 200 and not (isinstance(d, dict) and "error" in d):
+                d = {"error": "el motor contestó %d" % r.status}
+            if isinstance(d, dict) and "error" in d:
+                e = d["error"]
+                res = str(e.get("message", e) if isinstance(e, dict) else e)
+                bien = False
+            elif isinstance(d, dict) and "plain_text_response" in d:
+                res, bien = str(d["plain_text_response"]), True
+            else:
+                res, bien = json.dumps(d, ensure_ascii=False), True
+        self.texto(pie(nombre, res, bien))
+        return res
+
+    def correr(self):
+        DESPIERTA.mas()
+        final = None
+        try:
+            mensajes = list(self.cuerpo.get("messages") or [])
+            for paso in range(MAX_PASOS):
+                mensaje, ordenes, final = self.turno(mensajes, paso)
+                if mensaje is None:
+                    break
+                mensajes.append(mensaje)
+                self.nuevos.append(mensaje)
+                if not ordenes:
+                    break
+                for ll in ordenes:
+                    res = self.herramienta(ll)
+                    m = {"role": "tool", "tool_call_id": ll["id"], "content": res}
+                    mensajes.append(m)
+                    self.nuevos.append(m)
+            else:
+                self.texto("\n\n⚠️ Paré: llegué a %d pasos seguidos sin terminar.\n" % MAX_PASOS)
+        except Cancelado:
+            self.texto("\n\n⏹ Lo paraste.\n")
+            final = None
+        except Exception as e:   # lo que sea: se cuenta en la respuesta y se termina bien
+            self.log("trabajo del chat %s…: se cortó (%r)" % (self.conv[:8], e))
+            self.texto("\n\n⚠️ Se cortó el trabajo en la Mac: %s\n" % corto(e, 300))
+            final = None
+        finally:
+            self.terminar(final)
+            DESPIERTA.menos()
+            try:
+                self.al_terminar(self)
+            except Exception as e:
+                self.log("no pude guardar el trabajo del chat %s…: %r" % (self.conv[:8], e))
+
+    def terminar(self, final):
+        if final is not None:
+            self.emitir(final)
+        else:
+            self.trozo({}, "stop")
+        with self.cond:
+            self.buf += b"data: [DONE]\n\n"
+            self.listo = True
+            self.termino = time.time()
+            self.ultimo = self.termino
+            self.cond.notify_all()

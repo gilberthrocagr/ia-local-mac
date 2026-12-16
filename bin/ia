@@ -68,7 +68,7 @@ terminar() {
       ia_aviso "No pude apagar la IA del todo. Ejecuta: ia-apagar"
     fi
   elif [ "$(ia_sesiones_de_aider)" -eq 0 ] && [ -n "$(ia_iphone_pid)" ]; then
-    ia_aviso "La IA sigue prendida para el iPhone (ia-iphone). Sin uso, suelta la RAM a los $((IA_REPOSO_SEGUNDOS / 60)) min."
+    ia_aviso "La IA sigue prendida para el iPhone (ia-iphone). Sin uso, suelta la RAM a las $((IA_IPHONE_REPOSO_SEGUNDOS / 3600)) h."
   else
     ia_aviso "La IA sigue prendida: queda(n) $(ia_sesiones_de_aider) sesión(es) abierta(s) en otra ventana."
   fi

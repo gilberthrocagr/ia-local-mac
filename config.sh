@@ -57,3 +57,9 @@ IA_IPHONE_SERVICIO="${IA_IPHONE_SERVICIO:-local.ia-local-mac.iphone}"
 # Mientras el modo iPhone esté activo y la Mac esté enchufada, que no se duerma sola (si se
 # duerme, el iPhone no la encuentra). Con batería se duerme como siempre.
 IA_IPHONE_DESPIERTA="${IA_IPHONE_DESPIERTA:-si}"
+# Con el modo iPhone el modelo se queda en la RAM 2 h sin uso (no 15 min): al volver al chat no
+# tiene que leer otra vez toda la conversación (con chats largos eso tarda minutos).
+IA_IPHONE_REPOSO_SEGUNDOS="${IA_IPHONE_REPOSO_SEGUNDOS:-7200}"
+# Cuando la IA usa herramientas, el trabajo lo hace esta Mac (lib/trabajos.py) y sigue aunque
+# cierres la página. "no" = lo dirige la página, como antes (se para al cerrar Safari).
+IA_TRABAJOS="${IA_TRABAJOS:-si}"

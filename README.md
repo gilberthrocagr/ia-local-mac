@@ -73,9 +73,10 @@ Cómo se porta:
 - **La Mac tiene que estar prendida y despierta.** Mientras el modo iPhone esté activo y la Mac
   enchufada, no se duerme sola (la pantalla sí se apaga). Con batería o con la tapa cerrada se
   duerme como siempre. Se cambia con `IA_IPHONE_DESPIERTA` en `config.sh`.
-- **La RAM:** al activarla (y al iniciar sesión) carga el modelo; a los 15 minutos sin
-  mensajes lo suelta (el motor queda en menos de 1 GB) y con tu siguiente mensaje lo recarga
-  en unos segundos (medido: 4). Que la página esté abierta no la mantiene cargada.
+- **La RAM:** al activarla (y al iniciar sesión) carga el modelo; a las 2 horas sin mensajes
+  lo suelta (el motor queda en menos de 1 GB) y con tu siguiente mensaje lo recarga en unos
+  segundos (medido: 4), pero tiene que leer otra vez la conversación (con chats largos, minutos).
+  Que la página esté abierta no la mantiene cargada. Se cambia con `IA_IPHONE_REPOSO_SEGUNDOS`.
 - **Comparte el motor con `ia`:** si abres Aider, usa el mismo modelo. Si los dos le piden algo
   a la vez, uno espera al otro.
 - Si el motor se cae, el guardián (`lib/iphone.sh`) lo vuelve a prender; si se cae seguido,
@@ -119,7 +120,24 @@ aparece en los otros en unos segundos (si tienes abierto ese chat, se actualiza 
 - Si sales de Safari mientras te contesta, el iPhone congela la página; la IA sigue en la Mac y, al
   volver, la página trae lo que le faltó (lo reintenta hasta 8 veces si la red aún no está lista).
   Si una orden de la IA llegó a medias, la página de la Mac la arregla para que el chat no se trabe.
-- Si cierras la página mientras te contesta, esa respuesta se corta (el motor deja de escribir).
+- Sin herramientas (si las apagas en la página), cerrar la página corta esa respuesta.
+
+### Trabaja sola en la Mac
+
+Cuando la IA usa herramientas (leer, buscar, editar, ejecutar), el trabajo lo hace la Mac, no la
+página: le das una tarea, cierras el iPhone y la Mac sigue hasta terminar. Al volver ves en el
+mismo chat todo lo que hizo y le das la siguiente orden.
+
+- La respuesta sale como un solo mensaje: lo que la IA escribe y cada orden con un trozo de su
+  resultado (▶ Ejecuta, 📄 Lee, ✏️ Edita…). Lo que piensa va en «Reasoning».
+- No pregunta antes de cada orden («Allow»): hace todo sola, también borrar o cambiar archivos.
+- El botón de parar de la página también para el trabajo en la Mac. Un mensaje nuevo en el
+  mismo chat para el trabajo anterior.
+- En el siguiente mensaje, la IA ve lo que hizo con sus órdenes y resultados completos.
+- Mientras trabaja, la Mac no se duerme sola (también con batería). Con la tapa cerrada, sí:
+  déjala abierta.
+- Cómo: `lib/trabajos.py`, lo arranca `lib/pagina.py`. Para que lo dirija la página, como antes:
+  `IA_TRABAJOS=no` en `config.sh` y `ia-iphone activar`.
 - Para que cada navegador guarde solo lo suyo, como antes: `IA_CHATS=no` en `config.sh` y
   `ia-iphone activar`. Lo que pasa queda en `logs/pagina.log`.
 

@@ -8,6 +8,8 @@
 #  - /ia-chats/...: guarda y entrega los chats (base SQLite en estado/chats/). Pide la misma clave que
 #    el motor. Lo borrado se marca como borrado, pero su contenido se queda en la base (se puede
 #    recuperar), y cada día se guarda una copia de la base (las últimas 7).
+#  - Un mensaje con herramientas en un chat: el trabajo lo hace esta Mac (lib/trabajos.py), así sigue
+#    aunque cierres Safari. /v1/stream y /v1/streams/lookup de esos chats los contesta esta página.
 #  - Todo lo demás pasa tal cual al motor, también las respuestas que van llegando de a poco.
 #
 # Si el motor cambia de versión y no se encuentra dónde engancharse, se sirve la página de siempre
@@ -32,6 +34,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import trabajos  # noqa: E402  (lib/trabajos.py, al lado de este archivo)
+
 RAIZ = os.environ.get("IA_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESTADO = os.environ.get("IA_ESTADO") or os.path.join(RAIZ, "estado")
 HOST = "127.0.0.1"
@@ -45,6 +50,7 @@ TOPE_CUERPO = 200 * 1024 * 1024     # lo más que se acepta en un envío de chat
 TOPE_BAJADA = 4 * 1024 * 1024       # lo que se manda, más o menos, en cada tanda de bajada
 ESPERA_MAX = float(os.environ.get("IA_CHATS_ESPERA") or 25)   # lo que espera /ia-chats/esperar sin novedades
 COPIAS = 7                          # copias diarias de la base que se guardan
+TRABAJOS_EN_LA_MAC = (os.environ.get("IA_TRABAJOS") or "si") == "si"   # no: la página dirige, como antes
 
 # Cabeceras que son de cada tramo de la conexión y no se pasan.
 SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
@@ -107,6 +113,10 @@ class Base:
             equipo TEXT, PRIMARY KEY (tipo, id))""")
         self.c.execute("CREATE INDEX IF NOT EXISTS registros_seq ON registros (seq)")
         self.c.execute("CREATE TABLE IF NOT EXISTS ajustes (k TEXT PRIMARY KEY, v TEXT)")
+        # Lo que hizo cada trabajo de la Mac, con sus órdenes de verdad, por la huella del texto que vio
+        # la página. Con eso el siguiente mensaje le llega a la IA como si lo hubiera hecho la página.
+        self.c.execute("""CREATE TABLE IF NOT EXISTS trabajos (
+            huella TEXT PRIMARY KEY, conv TEXT NOT NULL, mensajes TEXT NOT NULL, creado REAL NOT NULL)""")
         fila = self.c.execute("SELECT v FROM ajustes WHERE k='id'").fetchone()
         if fila:
             self.id = fila[0]
@@ -116,6 +126,31 @@ class Base:
         self.seq = self.c.execute("SELECT COALESCE(MAX(seq), 0) FROM registros").fetchone()[0]
         self.candado = threading.Lock()
         self.cambio = threading.Condition(self.candado)
+
+    @staticmethod
+    def huella_texto(texto):
+        return hashlib.sha256(texto.strip().encode("utf-8", "surrogatepass")).hexdigest()
+
+    def guardar_trabajo(self, conv, texto, mensajes):
+        datos = json.dumps(mensajes, ensure_ascii=True, separators=(",", ":"))
+        with self.candado:
+            self.c.execute("INSERT OR REPLACE INTO trabajos (huella, conv, mensajes, creado) VALUES (?, ?, ?, ?)",
+                           (self.huella_texto(texto), conv, datos, time.time()))
+
+    def trabajo(self, texto):
+        with self.candado:
+            fila = self.c.execute("SELECT mensajes FROM trabajos WHERE huella=?", (self.huella_texto(texto),)).fetchone()
+        return json.loads(fila[0]) if fila else None
+
+    def carpeta_del_chat(self, conv):
+        """La carpeta de trabajo que eligió ese chat en la página (si la tiene)."""
+        with self.candado:
+            fila = self.c.execute("SELECT datos FROM registros WHERE tipo='c' AND id=?", (conv,)).fetchone()
+        try:
+            cwd = json.loads(fila[0]).get("cwd") if fila and fila[0] else None
+            return cwd if isinstance(cwd, str) and cwd else None
+        except (ValueError, AttributeError):
+            return None
 
     def resumen(self):
         with self.candado:
@@ -281,6 +316,44 @@ def reanudar_con_paciencia(js):
     return js[:m.start()] + nuevo + js[m.end():]
 
 
+# Al abrir de nuevo la página (si el iPhone la cerró), la página pide la respuesta entera desde el
+# principio, pero si ya tenía un trozo guardado lo pone delante: el texto sale dos veces. La respuesta
+# de un trabajo de la Mac siempre viene entera, así que se usa solo lo que llega.
+REPETIDO = re.compile(r'([\w$]+)=([\w$]+)\.content\?\?"",([\w$]+)=\2\.reasoningContent\?\?"",([\w$]+)=\1\.length>0,')
+
+
+def retomar_sin_repetir(js):
+    ms = list(REPETIDO.finditer(js))
+    if len(ms) != 1:
+        log("AVISO: no encuentro dónde la página junta una respuesta retomada (%d sitios): se queda como viene" % len(ms))
+        return js
+    m = ms[0]
+    nuevo = '%s=%s.content??"",%s=%s.reasoningContent??"",%s=!1,' % (m.group(1), m.group(2), m.group(3), m.group(2), m.group(4))
+    return js[:m.start()] + nuevo + js[m.end():]
+
+
+def desplegar(pedido):
+    """Cambia cada respuesta de un trabajo de la Mac por los mensajes de verdad, con sus órdenes."""
+    mensajes = pedido.get("messages")
+    if not isinstance(mensajes, list):
+        return 0
+    nuevos, n = [], 0
+    for m in mensajes:
+        if isinstance(m, dict) and m.get("role") == "assistant" and not m.get("tool_calls") \
+                and isinstance(m.get("content"), str) and "**" in m["content"]:
+            guardado = BASE.trabajo(m["content"])
+            if guardado:
+                if "reasoning_content" not in m:   # la página está puesta para no mandar lo que pensó
+                    guardado = [{k: v for k, v in x.items() if k != "reasoning_content"} for x in guardado]
+                nuevos.extend(guardado)
+                n += 1
+                continue
+        nuevos.append(m)
+    if n:
+        pedido["messages"] = nuevos
+    return n
+
+
 def reparar_ordenes(cuerpo):
     """Una orden que llegó a medias (la respuesta se cortó) deja el chat trabado: el motor rechaza todo el
     historial con un 500. Se cambia por una orden vacía, sin mirar lo demás. Devuelve (cuerpo, cuántas)."""
@@ -317,7 +390,7 @@ def parchear_codigo(js):
     js = exponer(js, buscar_clase(js, "async loadConversations(){"), "conv")
     js = exponer(js, buscar_clase(js, "async reload(){this.groups=await"), "grupos")
     js = exponer(js, buscar_clase(js, "isChatLoadingInternal(e){"), "chat")
-    return reanudar_con_paciencia(js)
+    return retomar_sin_repetir(reanudar_con_paciencia(js))
 
 
 class Pagina:
@@ -494,6 +567,12 @@ class Manejador(BaseHTTPRequestHandler):
                     return self.servir_js()
                 if ruta.startswith("/_app/immutable/") and ".ia-chats-" in ruta:
                     return self.servir_codigo(ruta[len("/_app/immutable/"):])
+            if ruta == "/v1/stream" and self.command in ("GET", "DELETE"):
+                t = trabajo_de(parse_qs(urlsplit(self.path).query).get("conv_id", [""])[0])
+                if t is not None:
+                    return self.retomar_trabajo(t)
+            if ruta == "/v1/streams/lookup" and self.command == "POST" and TRABAJOS:
+                return self.buscar_trabajos()
             return self.pasar()
         except (BrokenPipeError, ConnectionResetError, socket.timeout):
             self.close_connection = True
@@ -583,6 +662,16 @@ class Manejador(BaseHTTPRequestHandler):
             cuerpo, n = reparar_ordenes(cuerpo)
             if n:
                 log("arreglé %d orden(es) que llegaron a medias (la respuesta se había cortado)" % n)
+            try:
+                pedido = json.loads(cuerpo) if cuerpo else None
+            except ValueError:
+                pedido = None
+            if isinstance(pedido, dict):
+                k = desplegar(pedido)
+                if k:
+                    cuerpo = json.dumps(pedido, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+                if TRABAJOS_EN_LA_MAC and trabajos.es_trabajo(self.headers, pedido):
+                    return self.empezar_trabajo(pedido)
         cab = {}
         for k, v in self.headers.items():
             if k.lower() not in SALTO and k.lower() != "content-length":
@@ -629,6 +718,94 @@ class Manejador(BaseHTTPRequestHandler):
             vigia.set()
             motor.close()
 
+    # -- trabajos de la Mac
+
+    def empezar_trabajo(self, pedido):
+        if not autorizado(self.headers):
+            return self.json(401, {"error": {"code": 401, "message": "Invalid API Key", "type": "authentication_error"}})
+        conv = trabajos.conversacion(self.headers.get("X-Conversation-Id"))
+        cwd = self.headers.get("x-tool-cwd") or BASE.carpeta_del_chat(conv)
+        try:
+            cwd.encode("latin-1") if cwd else None
+        except UnicodeEncodeError:
+            cwd = None
+        t = trabajos.Trabajo(conv, pedido, self.headers.get("Authorization"), cwd, HOST, PUERTO_MOTOR, log, trabajo_terminado)
+        with TRABAJOS_CANDADO:
+            viejo = TRABAJOS.get(conv)
+            TRABAJOS[conv] = t
+        if viejo is not None and not viejo.listo:
+            log("chat %s…: llegó otro mensaje, paro el trabajo anterior" % conv[:8])
+            viejo.cancelar()
+            with viejo.cond:
+                viejo.cond.wait_for(lambda: viejo.listo, 15)
+        log("chat %s…: la Mac empieza a trabajar" % conv[:8])
+        t.empezar()
+        self.seguir_trabajo(t, 0)
+
+    def seguir_trabajo(self, t, desde):
+        """Manda a la página lo que el trabajo lleva desde el byte «desde» y lo que vaya saliendo."""
+        self.cabeceras_enviadas = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        pos = max(0, desde)
+        while True:
+            with t.cond:
+                t.cond.wait_for(lambda: len(t.buf) > pos or t.listo, 15)
+                trozo = bytes(t.buf[pos:]) if len(t.buf) > pos else b""
+                listo = t.listo
+            if trozo:
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(trozo), trozo))
+                pos += len(trozo)
+            elif listo:
+                self.wfile.write(b"0\r\n\r\n")
+                return
+
+    def retomar_trabajo(self, t):
+        if not autorizado(self.headers):
+            return self.json(401, {"error": {"code": 401, "message": "Invalid API Key", "type": "authentication_error"}})
+        if self.command == "DELETE":
+            if not t.listo:
+                log("chat %s…: lo paraste desde la página" % t.conv[:8])
+                t.cancelar()
+            return self.json(200, {"ok": True})
+        try:
+            desde = int(parse_qs(urlsplit(self.path).query).get("from", ["0"])[0] or 0)
+        except ValueError:
+            desde = 0
+        self.seguir_trabajo(t, desde)
+
+    def buscar_trabajos(self):
+        """Qué chats tienen una respuesta en marcha: lo que dice el motor, más los trabajos de la Mac."""
+        cuerpo = self.leer_cuerpo() or b"{}"
+        if not autorizado(self.headers):
+            return self.json(401, {"error": {"code": 401, "message": "Invalid API Key", "type": "authentication_error"}})
+        try:
+            pedidos = json.loads(cuerpo).get("conversation_ids") or []
+        except (ValueError, AttributeError):
+            pedidos = []
+        lista = []
+        c = http.client.HTTPConnection(HOST, PUERTO_MOTOR, timeout=15)
+        try:
+            c.request("POST", self.path, body=cuerpo, headers={
+                "Authorization": self.headers.get("Authorization", ""), "Content-Type": "application/json"})
+            r = c.getresponse()
+            datos = r.read()
+            if r.status == 200:
+                lista = [x for x in json.loads(datos) if isinstance(x, dict)]
+        except (OSError, http.client.HTTPException, ValueError, TypeError):
+            pass
+        finally:
+            c.close()
+        por_id = {x.get("conversation_id"): x for x in lista}
+        for pedido in pedidos if isinstance(pedidos, list) else []:
+            t = trabajo_de(pedido) if isinstance(pedido, str) else None
+            if t is not None:
+                por_id[pedido] = t.resumen(pedido)
+        return self.json(200, list(por_id.values()))
+
     def vigilar_cliente(self, motor, fin):
         s = self.connection
         while not fin.is_set():
@@ -663,6 +840,34 @@ class Servidor(ThreadingHTTPServer):
         log("fallo atendiendo a %s: %r" % (client_address[0], e))
 
 
+TRABAJOS = {}
+TRABAJOS_CANDADO = threading.Lock()
+
+
+def trabajo_de(valor):
+    with TRABAJOS_CANDADO:
+        return TRABAJOS.get(trabajos.conversacion(valor))
+
+
+def trabajo_terminado(t):
+    como = "paró" if t.cancelado.is_set() else "terminó"
+    log("chat %s…: la Mac %s el trabajo (%d órdenes, %d s)" % (t.conv[:8], como, t.ordenes, time.time() - t.empezo))
+    texto = "".join(t.contenido)
+    if t.ordenes and texto.strip():
+        BASE.guardar_trabajo(t.conv, texto, t.nuevos)
+
+
+def limpiar_trabajos():
+    """Lo que un trabajo terminado mandó a la página se guarda 2 horas, para retomarlo; luego se suelta."""
+    while True:
+        time.sleep(300)
+        ahora = time.time()
+        with TRABAJOS_CANDADO:
+            for conv, t in list(TRABAJOS.items()):
+                if t.listo and t.termino and ahora - t.termino > trabajos.GUARDAR_SEGUNDOS:
+                    del TRABAJOS[conv]
+
+
 def copias_cada_hora():
     while True:
         try:
@@ -684,6 +889,7 @@ def main():
     signal.signal(signal.SIGTERM, parar)
     signal.signal(signal.SIGINT, parar)
     threading.Thread(target=copias_cada_hora, daemon=True).start()
+    threading.Thread(target=limpiar_trabajos, daemon=True).start()
     r = BASE.resumen()
     log("escucha en %s:%d -> motor %d; chats en %s (%d conversaciones)" % (
         HOST, PUERTO, PUERTO_MOTOR, BASE.ruta, r["conversaciones"]))

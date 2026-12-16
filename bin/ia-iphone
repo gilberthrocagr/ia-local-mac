@@ -168,7 +168,9 @@ decir_chats() {
       "SELECT COUNT(*) FROM registros WHERE tipo='c' AND borrado=0" 2>/dev/null)
   echo "  Chats: guardados en esta Mac (${n:-0} conversaciones); salen en todos tus equipos con la misma dirección."
   if [ -n "$(ia_iphone_pid)" ] && [ -z "$(ia_pagina_pid)" ]; then
-    echo "  Ojo: la página con los chats no está prendida. Mira $IA_LOGS/pagina.log"
+    local i=0
+    while [ $i -lt 10 ] && [ -z "$(ia_pagina_pid)" ]; do sleep 0.5; i=$((i + 1)); done   # recién prendido
+    [ -z "$(ia_pagina_pid)" ] && echo "  Ojo: la página con los chats no está prendida. Mira $IA_LOGS/pagina.log"
   fi
 }
 
@@ -210,7 +212,8 @@ activar() {
     echo "Modo iPhone ACTIVO: la IA queda lista ahora."
     avisar_si_no_vuelve_solo
   fi
-  echo "  Sin uso, a los $((IA_REPOSO_SEGUNDOS / 60)) min suelta el modelo de la RAM y lo recarga con tu siguiente mensaje."
+  echo "  Sin uso, a las $((IA_IPHONE_REPOSO_SEGUNDOS / 3600)) h suelta el modelo de la RAM y lo recarga con tu siguiente mensaje."
+  [ "$IA_TRABAJOS" = "si" ] && echo "  Cuando usa herramientas, el trabajo lo hace la Mac: sigue aunque cierres la página."
   [ "$IA_IPHONE_DESPIERTA" = "si" ] && echo "  Enchufada, la Mac no se duerme sola (la pantalla sí se apaga). Con la tapa cerrada se duerme igual."
   publicar_en_tailscale && decir_direccion
 }

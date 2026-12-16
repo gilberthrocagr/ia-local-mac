@@ -33,11 +33,23 @@ CODIGO = (b'var x=1;class MT{}const fn={conversations:"conversations"};'
           b'const En=new QZt;class Rlr{async loadConversations(){const e=1}}const dt=new Rlr;'
           b'class dcr{async reload(){this.groups=await 1}}const df=new dcr;'
           b'class ecr{isChatLoadingInternal(e){return!1}}const Cn=new ecr;'
-          b'async function lee(d,h,p){const $=await Yn.resumeStream(d,h,p).catch(()=>null);return $}')
+          b'async function lee(d,h,p){const $=await Yn.resumeStream(d,h,p).catch(()=>null);return $}'
+          b'function junta(l){const d=l.content??"",h=l.reasoningContent??"",f=d.length>0,p=1;return f}')
 SW = (b'define(["./workbox-1"],function(e){e.precacheAndRoute([{url:"./",revision:"aaaa1111"},'
       b'{url:"_app/immutable/bundle.PRUEBA1.js",revision:null}],{})});')
 
 desconexion_vista = threading.Event()
+PEDIDOS = []          # lo que el motor de mentira recibió en /v1/chat/completions
+ORDENES = []          # lo que recibió en /tools
+
+
+def sse(obj):
+    return b"data: " + json.dumps(obj).encode() + b"\n\n"
+
+
+def trozo(delta, fin=None, **extra):
+    return sse(dict({"id": "chatcmpl-x", "model": "falso", "object": "chat.completion.chunk",
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}, **extra))
 
 
 class Motor(BaseHTTPRequestHandler):
@@ -74,12 +86,23 @@ class Motor(BaseHTTPRequestHandler):
         cuerpo = json.loads(self.rfile.read(n) or b"{}")
         if self.headers.get("Authorization") != "Bearer " + CLAVE:
             return self.enviar(401, b'{"error":"Invalid API Key"}', "application/json")
+        if self.path == "/tools":
+            ORDENES.append({"cuerpo": cuerpo, "cwd": self.headers.get("x-tool-cwd")})
+            if "sleep" in json.dumps(cuerpo):
+                time.sleep(4)
+            return self.enviar(200, json.dumps({"plain_text_response": "hola-desde-la-mac\n[exit code: 0]"}).encode(),
+                               "application/json")
+        if self.path == "/v1/streams/lookup":
+            return self.enviar(200, b"[]", "application/json")
+        PEDIDOS.append(cuerpo)
         for m in cuerpo.get("messages") or []:    # como el de verdad: una orden a medias traba todo el chat
             for c in m.get("tool_calls") or []:
                 try:
                     json.loads(c["function"]["arguments"])
                 except ValueError:
                     return self.enviar(500, b'{"error":"Failed to parse tool call arguments as JSON"}', "application/json")
+        if cuerpo.get("tools"):
+            return self.con_ordenes(cuerpo)
         trozos, pausa = (5, 0.3) if not cuerpo.get("lento") else (60, 0.5)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -94,6 +117,50 @@ class Motor(BaseHTTPRequestHandler):
             self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
             desconexion_vista.set()
+
+
+    def con_ordenes(self, cuerpo):
+        """Como la IA de verdad con herramientas: primero pide una orden, con el resultado contesta."""
+        ultimo = cuerpo["messages"][-1]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        if ultimo["role"] == "tool":
+            partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "ya tengo el resultado"}),
+                      trozo({"content": "Listo: "}), trozo({"content": ultimo["content"].splitlines()[0]}),
+                      trozo({}, "stop", timings={"predicted_n": 3, "predicted_ms": 30.0})]
+        else:
+            orden = "sleep 4; echo hola" if "lenta" in ultimo["content"] else "echo hola"
+            args = json.dumps({"command": orden})
+            partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "voy a mirar"}),
+                      trozo({"tool_calls": [{"index": 0, "id": "t-1", "type": "function",
+                                             "function": {"name": "exec_shell_command", "arguments": ""}}]})]
+            partes += [trozo({"tool_calls": [{"index": 0, "function": {"arguments": args[i:i + 7]}}]})
+                       for i in range(0, len(args), 7)]
+            partes.append(trozo({}, "tool_calls"))
+        partes.append(b"data: [DONE]\n\n")
+        for p in partes:
+            self.wfile.write(b"%x\r\n%s\r\n" % (len(p), p))
+            self.wfile.flush()
+            time.sleep(0.05)
+        self.wfile.write(b"0\r\n\r\n")
+
+
+def leer_sse(datos):
+    """Los objetos «data:» de una respuesta, y si terminó con [DONE]."""
+    objs, fin = [], False
+    for linea in datos.split(b"\n"):
+        if linea.startswith(b"data: "):
+            if linea[6:].strip() == b"[DONE]":
+                fin = True
+            else:
+                objs.append(json.loads(linea[6:]))
+    return objs, fin
+
+
+def texto_de(objs, clave="content"):
+    return "".join((o["choices"][0]["delta"].get(clave) or "") for o in objs if o.get("choices"))
 
 
 def puerto_libre():
@@ -160,6 +227,8 @@ def main():
         js = js.decode()
         expuestos = [n for n in ("db=En", "conv=dt", "grupos=df", "chat=Cn") if ").%s;" % n in js]
         prueba("código: deja a mano base, conversaciones, grupos y chat", st == 200 and len(expuestos) == 4, ",".join(expuestos))
+        prueba("código: al abrir de nuevo la página, la respuesta retomada no sale dos veces",
+               'f=!1,p=1' in js and 'f=d.length>0' not in js)
         prueba("código: al volver a la página, reintenta traer la respuesta cortada",
                "for(let __iaN=0;__iaN<8;__iaN++)" in js and "const $=await Yn.resumeStream" not in js and "$=await Yn.resumeStream(d,h,p)" in js)
         st, sw = pedir(pp, "GET", "/sw.js", clave=None)
@@ -262,6 +331,89 @@ def main():
         prueba("chats: copia del día", len(copias) == 1, ",".join(copias))
         permisos = oct(os.stat(os.path.join(estado, "chats", "chats.sqlite")).st_mode & 0o777)
         prueba("chats: la base solo la lee tu usuario", permisos == "0o600", permisos)
+
+        # --- trabajos de la Mac (la IA con herramientas)
+        HERR = [{"type": "function", "function": {"name": "exec_shell_command", "parameters": {}}}]
+        st, datos = pedir(pp, "POST", "/v1/chat/completions",
+                          {"stream": True, "tools": HERR, "messages": [{"role": "user", "content": "haz una orden"}]},
+                          cab={"X-Conversation-Id": "chat-t1::falso", "x-tool-cwd": "/tmp"})
+        objs, fin = leer_sse(datos)
+        escrito, pensado = texto_de(objs), texto_de(objs, "reasoning_content")
+        prueba("trabajo: la Mac ejecuta la orden y sigue sola hasta la respuesta",
+               st == 200 and fin and "Ejecuta" in escrito and "echo hola" in escrito and "Listo: hola-desde-la-mac" in escrito,
+               escrito.replace("\n", " ")[:120])
+        prueba("trabajo: a la página no le llega ninguna orden (no la ejecuta otra vez)",
+               not any(o["choices"][0]["delta"].get("tool_calls") for o in objs if o.get("choices"))
+               and [o["choices"][0]["finish_reason"] for o in objs if o.get("choices") and o["choices"][0]["finish_reason"]] == ["stop"])
+        prueba("trabajo: lo que pensó llega en los dos turnos", "voy a mirar" in pensado and "ya tengo el resultado" in pensado)
+        prueba("trabajo: la orden va al motor con su carpeta", len(ORDENES) == 1 and ORDENES[0]["cwd"] == "/tmp"
+               and ORDENES[0]["cuerpo"] == {"tool": "exec_shell_command", "params": {"command": "echo hola"}})
+        roles = [m["role"] for m in PEDIDOS[-1]["messages"]]
+        prueba("trabajo: al motor le llega la orden de verdad con su resultado", roles == ["user", "assistant", "tool"]
+               and PEDIDOS[-1]["messages"][1]["tool_calls"][0]["function"]["arguments"] == '{"command": "echo hola"}', str(roles))
+        st, r = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t1::falso", "otro"]})
+        lista = json.loads(r)
+        prueba("trabajo: la página sabe que ese chat terminó", st == 200 and len(lista) == 1
+               and lista[0]["conversation_id"] == "chat-t1::falso" and lista[0]["is_done"] is True, r.decode()[:120])
+        st, otra = pedir(pp, "GET", "/v1/stream?conv_id=chat-t1&from=0")
+        st2, cola = pedir(pp, "GET", "/v1/stream?conv_id=chat-t1&from=%d" % (len(datos) - 40))
+        prueba("trabajo: se puede pedir otra vez, entera o desde un punto", st == 200 and otra == datos and cola == datos[-40:])
+        st, _ = pedir(pp, "GET", "/v1/stream?conv_id=chat-t1&from=0", clave=None)
+        st2, _ = pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "tools": HERR, "messages": [{"role": "user", "content": "x"}]},
+                       clave=None, cab={"X-Conversation-Id": "chat-t9"})
+        prueba("trabajo: sin clave, nada (401)", st == 401 and st2 == 401, "%s/%s" % (st, st2))
+        antes = len(PEDIDOS)
+        pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "messages": [
+            {"role": "user", "content": "haz una orden"},
+            {"role": "assistant", "content": escrito, "reasoning_content": pensado},
+            {"role": "user", "content": "¿y ahora?"}]}, cab={"X-Conversation-Id": "chat-t1"})
+        roles = [m["role"] for m in PEDIDOS[antes]["messages"]] if len(PEDIDOS) > antes else []
+        prueba("trabajo: en el siguiente mensaje la IA ve lo que hizo, con sus órdenes",
+               roles == ["user", "assistant", "tool", "assistant", "user"]
+               and PEDIDOS[antes]["messages"][1].get("tool_calls") and "reasoning_content" in PEDIDOS[antes]["messages"][1], str(roles))
+
+        # sigue aunque la página se vaya
+        n_ordenes = len(ORDENES)
+        s = socket.create_connection(("127.0.0.1", pp))
+        cuerpo = json.dumps({"stream": True, "tools": HERR, "messages": [{"role": "user", "content": "orden lenta"}]}).encode()
+        s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + CLAVE.encode() +
+                  b"\r\nX-Conversation-Id: chat-t2\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(cuerpo), cuerpo))
+        s.recv(300)
+        s.close()
+        time.sleep(1)
+        st, r = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t2"]})
+        en_marcha = json.loads(r)[0]["is_done"] is False
+        time.sleep(5)
+        st, datos2 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t2&from=0")
+        objs2, fin2 = leer_sse(datos2)
+        prueba("trabajo: si la página se va, la Mac sigue y al volver está todo",
+               en_marcha and fin2 and "Listo: hola-desde-la-mac" in texto_de(objs2) and len(ORDENES) == n_ordenes + 1)
+
+        # parar
+        s = socket.create_connection(("127.0.0.1", pp))
+        s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + CLAVE.encode() +
+                  b"\r\nX-Conversation-Id: chat-t3\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(cuerpo), cuerpo))
+        s.recv(300)
+        time.sleep(1)
+        t0 = time.time()
+        st, _ = pedir(pp, "DELETE", "/v1/stream?conv_id=chat-t3::falso")
+        for _ in range(30):
+            r = json.loads(pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t3"]})[1])
+            if r and r[0]["is_done"]:
+                break
+            time.sleep(0.1)
+        s.close()
+        st3, datos3 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t3&from=0")
+        prueba("trabajo: «parar» en la página para el trabajo en la Mac",
+               st == 200 and r and r[0]["is_done"] and time.time() - t0 < 3 and "Lo paraste" in texto_de(leer_sse(datos3)[0]),
+               "%.1f s" % (time.time() - t0))
+
+        # sin herramientas o sin chat: pasa al motor como antes
+        antes = len(PEDIDOS)
+        st, _ = pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "messages": [{"role": "user", "content": "hola"}]},
+                      cab={"X-Conversation-Id": "chat-t4"})
+        prueba("sin herramientas: pasa al motor como antes", st == 200 and len(PEDIDOS) == antes + 1
+               and not PEDIDOS[-1].get("tools"))
 
         # --- motor apagado
         motor.shutdown()
