@@ -160,7 +160,9 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 - **Crea imágenes.** Pídele «dibújame…», «hazme una imagen de…»: la IA usa la orden
   `generar_imagen` y la imagen sale en la respuesta (🎨 Crea una imagen). La hace esta Mac, sin
   internet, con [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) y
-  FLUX 3 Image Klein. Medido en un M1 Max: unos 2 min 30 s por imagen de 1024×1024. Escribe bien
+  FLUX 3 Image Klein. Medido en un M1 Max: unos 2 min 30 s por imagen de 1024×1024 y unos
+  4 min en vertical para fondo de pantalla (1024×1536). Si le pasas una foto y le pides «algo
+  parecido», la describe y dibuja una nueva (no retoca la tuya). Escribe bien
   textos en español dentro de la imagen («¡Hola, señora!», con ¡ y ñ).
 - Las imágenes quedan en `estado/imagenes/` con un nombre imposible de adivinar. La página las da
   sin clave (una imagen no puede mandarla), pero solo llega quien entra por tu Tailscale.
