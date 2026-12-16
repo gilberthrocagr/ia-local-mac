@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trabajos  # noqa: E402  (lib/trabajos.py, al lado de este archivo)
+import imagenes  # noqa: E402  (lib/imagenes.py: crear imágenes en la Mac)
 
 RAIZ = os.environ.get("IA_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESTADO = os.environ.get("IA_ESTADO") or os.path.join(RAIZ, "estado")
@@ -733,6 +734,8 @@ class Manejador(BaseHTTPRequestHandler):
                     return self.servir_js()
                 if ruta.startswith("/_app/immutable/") and ".ia-chats-" in ruta:
                     return self.servir_codigo(ruta[len("/_app/immutable/"):])
+                if ruta.startswith(imagenes.RUTA_WEB):
+                    return self.servir_imagen(ruta[len(imagenes.RUTA_WEB):])
             if ruta == "/v1/stream" and self.command in ("GET", "DELETE"):
                 t = trabajo_de(parse_qs(urlsplit(self.path).query).get("conv_id", [""])[0])
                 if t is not None:
@@ -769,6 +772,17 @@ class Manejador(BaseHTTPRequestHandler):
         except OSError:
             return self.json(404, {"error": {"message": "falta ia-chats.js", "code": 404}})
         self.responder(200, js, "application/javascript; charset=utf-8", {"Cache-Control": "no-cache"})
+
+    def servir_imagen(self, nombre):
+        """Una imagen que creó la Mac. Sin clave (una <img> no puede mandarla): el nombre es imposible
+        de adivinar y solo llega quien entra por Tailscale."""
+        ruta = imagenes.ruta_de(nombre)
+        if not ruta:
+            return self.json(404, {"error": {"message": "no existe", "code": 404}})
+        with open(ruta, "rb") as f:
+            datos = f.read()
+        self.responder(200, datos, "image/png", {"Cache-Control": "private, max-age=31536000, immutable",
+                                                 "X-Content-Type-Options": "nosniff"})
 
     def servir_codigo(self, nombre):
         res = PAGINA.por_nombre(nombre)
@@ -896,6 +910,10 @@ class Manejador(BaseHTTPRequestHandler):
             cwd.encode("latin-1") if cwd else None
         except UnicodeEncodeError:
             cwd = None
+        herramientas = pedido.get("tools")
+        if imagenes.lista() and isinstance(herramientas, list) and not any(
+                isinstance(h, dict) and (h.get("function") or {}).get("name") == "generar_imagen" for h in herramientas):
+            pedido["tools"] = herramientas + [imagenes.HERRAMIENTA]   # la Mac también dibuja
         t = trabajos.Trabajo(conv, pedido, self.headers.get("Authorization"), cwd, HOST, PUERTO_MOTOR, log, trabajo_terminado)
         t.contexto = contexto(self.headers.get("Authorization"))
         with TRABAJOS_CANDADO:

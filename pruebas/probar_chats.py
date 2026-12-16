@@ -5,13 +5,14 @@ Prende un motor de mentira (sirve una página y un código con lo mismo que busc
 contesta de a poco como el de verdad) y lib/pagina.py delante, en puertos libres y con una carpeta
 temporal. No toca la IA de verdad, ni sus chats, ni Tailscale.
 
-Uso: /usr/bin/python3 pruebas/probar_chats.py
+Uso: /usr/bin/python3 pruebas/probar_chats.py   (o cualquier python3)
 """
 import gzip
 import http.client
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -24,8 +25,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(RAIZ / "lib"))
 CLAVE = "clave-de-prueba-123"
 RESULTADOS = []
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+       b"\x00\x00\x00\rIDATx\x9cc\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82")
 CONTEXTO = 20000      # tokens que «le caben» a la IA de mentira
 GRANDE = "".join("línea %05d de un resultado largo\n" % i for i in range(400))   # ~13 mil letras
 
@@ -148,7 +152,15 @@ class Motor(BaseHTTPRequestHandler):
         self.end_headers()
         u = max(i for i, m in enumerate(cuerpo["messages"]) if m["role"] == "user")
         hechas = sum(1 for m in cuerpo["messages"][u:] if m["role"] == "tool")
-        if "grandes" in (cuerpo["messages"][u].get("content") or "") and hechas < 6:
+        pedido_u = cuerpo["messages"][u].get("content") or ""
+        if isinstance(pedido_u, str) and "dibuja" in pedido_u and hechas == 0:
+            args = json.dumps({"prompt": ("a red sign with the text 'falla'" if "falla" in pedido_u
+                                          else "a red sign with the text '¡Señal!'"), "width": 640, "height": 700})
+            partes = [trozo({"role": "assistant", "content": None}),
+                      trozo({"tool_calls": [{"index": 0, "id": "i-1", "type": "function",
+                                             "function": {"name": "generar_imagen", "arguments": args}}]}),
+                      trozo({}, "tool_calls")]
+        elif "grandes" in pedido_u and hechas < 6:
             args = json.dumps({"command": "cat grande-%d" % (hechas + 1)})
             partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "sigo"}),
                       trozo({"tool_calls": [{"index": 0, "id": "g-%d" % hechas, "type": "function",
@@ -159,7 +171,7 @@ class Motor(BaseHTTPRequestHandler):
                       trozo({"content": "Listo: "}), trozo({"content": ultimo["content"].splitlines()[0]}),
                       trozo({}, "stop", timings={"predicted_n": 3, "predicted_ms": 30.0})]
         else:
-            orden = "sleep 4; echo hola" if "lenta" in ultimo["content"] else "echo hola"
+            orden = "sleep 4; echo hola" if "lenta" in str(ultimo["content"]) else "echo hola"
             args = json.dumps({"command": orden})
             partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "voy a mirar"}),
                       trozo({"tool_calls": [{"index": 0, "id": "t-1", "type": "function",
@@ -232,10 +244,21 @@ def main():
     motor.daemon_threads = True
     motor.handle_error = lambda *a: None   # la desconexión a propósito no es un fallo
     threading.Thread(target=motor.serve_forever, daemon=True).start()
+    sd = os.path.join(tmp, "sd-falso")      # hace de sd-cli: escribe un PNG chico (o falla si se le pide)
+    with open(sd, "w") as f:
+        f.write("#!%s\nimport sys\na = sys.argv\n"
+                "if 'falla' in a[a.index('-p') + 1]:\n    print('ERROR: algo salió mal'); sys.exit(3)\n"
+                "print('prompt: ' + a[a.index('-p') + 1]); print('sampling completed, taking 0.1s')\n"
+                "open(a[a.index('-o') + 1], 'wb').write(%r)\n" % (sys.executable, PNG))
+    os.chmod(sd, 0o755)
+    for n in ("modelo", "texto", "vae"):
+        open(os.path.join(tmp, n), "w").close()
     env = dict(os.environ, IA_RAIZ=str(RAIZ), IA_ESTADO=estado, IA_PUERTO=str(pm), IA_PUERTO_PAGINA=str(pp),
-               IA_CHATS_ESPERA="3", IA_AVANCE_SEGUNDOS="0.3")
+               IA_CHATS_ESPERA="3", IA_AVANCE_SEGUNDOS="0.3", IA_IMAGENES="si", IA_IMAGENES_SD=sd,
+               IA_IMAGENES_MODELO=os.path.join(tmp, "modelo"), IA_IMAGENES_TEXTO=os.path.join(tmp, "texto"),
+               IA_IMAGENES_VAE=os.path.join(tmp, "vae"), IA_IMAGENES_LOG=os.path.join(tmp, "imagenes.log"))
     log = open(os.path.join(tmp, "pagina.log"), "w")
-    pagina = subprocess.Popen(["/usr/bin/python3", "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
+    pagina = subprocess.Popen([sys.executable, "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
     try:
         for _ in range(50):
             try:
@@ -607,6 +630,52 @@ def main():
         hecho = pn.completar_ordenes(cortado)
         prueba("espera: una orden que no llegó a ejecutarse lleva su resultado",
                [m.get("tool_call_id") for m in hecho] == [None, "a", "b"] and "no llegó" in hecho[-1]["content"])
+
+        # --- fotos: una foto cuenta como imagen, no como su texto en base64
+        import trabajos as tb
+        foto = "data:image/jpeg;base64," + "A" * 300000
+        con_foto = [{"role": "user", "content": [{"type": "text", "text": "¿qué ves?"},
+                                                 {"type": "image_url", "image_url": {"url": foto}}]}]
+        n_foto = tb.contar("127.0.0.1", pm, "Bearer " + CLAVE, con_foto)
+        prueba("fotos: una foto cuenta como imagen (~2 mil), no como 100 mil de texto",
+               tb.IMAGEN_TOKENS <= n_foto < tb.IMAGEN_TOKENS + 200, str(n_foto))
+        antes = len(PEDIDOS)
+        st, d10 = pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "tools": HERR, "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "haz una orden"},
+                                         {"type": "image_url", "image_url": {"url": foto}}]}]},
+            cab={"X-Conversation-Id": "chat-t10::falso"})
+        llego = PEDIDOS[antes]["messages"][0]["content"] if len(PEDIDOS) > antes else []
+        prueba("fotos: la foto llega entera a la IA y el trabajo termina",
+               st == 200 and "Listo:" in texto_de(leer_sse(d10)[0]) and isinstance(llego, list)
+               and llego[1]["image_url"]["url"] == foto, str(st))
+
+        # --- crear imágenes: la IA tiene la orden, la Mac dibuja y la imagen se ve en la respuesta
+        antes = len(PEDIDOS)
+        st, d11 = pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "tools": HERR, "messages": [
+            {"role": "user", "content": "dibuja un letrero"}]}, cab={"X-Conversation-Id": "chat-t11::falso"})
+        texto11 = texto_de(leer_sse(d11)[0])
+        nombres = [((h.get("function") or {}).get("name")) for h in (PEDIDOS[antes].get("tools") if len(PEDIDOS) > antes else [])]
+        m = re.search(r"!\[Imagen creada\]\(/ia-imagenes/([A-Za-z0-9]+\.png)\)", texto11)
+        st_img, png = pedir(pp, "GET", "/ia-imagenes/" + m.group(1), clave=None) if m else (0, b"")
+        resultado = [x for x in PEDIDOS[-1]["messages"] if x.get("role") == "tool"]
+        registro_img = open(os.path.join(tmp, "imagenes.log"), encoding="utf-8").read()
+        prueba("imágenes: la IA recibe la orden generar_imagen", "generar_imagen" in nombres, str(nombres))
+        prueba("imágenes: la imagen sale en la respuesta y se puede abrir sin clave",
+               st == 200 and m and st_img == 200 and png == PNG and "Crea una imagen" in texto11 and "640×672" in texto11,
+               "%s %s" % (st, st_img))
+        prueba("imágenes: la IA sabe que ya se mostró (no repite el enlace)",
+               resultado and resultado[-1]["content"].startswith("Listo: la imagen") and "Listo: Listo" in texto11)
+        prueba("imágenes: el registro no guarda lo que pediste dibujar",
+               "sampling completed" in registro_img and "Señal" not in registro_img and "prompt" not in registro_img.lower())
+        st, d12 = pedir(pp, "POST", "/v1/chat/completions", {"stream": True, "tools": HERR, "messages": [
+            {"role": "user", "content": "dibuja algo que falla"}]}, cab={"X-Conversation-Id": "chat-t12::falso"})
+        texto12 = texto_de(leer_sse(d12)[0])
+        prueba("imágenes: si el programa falla, se ve el aviso y el trabajo termina",
+               st == 200 and "⚠️" in texto12 and "no se pudo crear la imagen" in texto12 and "/ia-imagenes/" not in texto12)
+        malos = ["/ia-imagenes/../estado/claves-motor", "/ia-imagenes/x.png", "/ia-imagenes/" + "a" * 30 + ".PNG",
+                 "/ia-imagenes/%2e%2e%2fclaves-motor"]
+        prueba("imágenes: un nombre que no es de una imagen creada da 404",
+               all(pedir(pp, "GET", r, clave=None)[0] == 404 for r in malos))
 
         # sin herramientas o sin chat: pasa al motor como antes
         antes = len(PEDIDOS)

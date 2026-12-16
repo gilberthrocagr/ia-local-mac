@@ -49,7 +49,7 @@ ts() {
 
 # La dirección de la Mac en Tailscale (ej.: tu-mac.tail1234.ts.net), si hay sesión.
 ts_nombre() {
-  ts status --json 2>/dev/null | python3 -c '
+  ts status --json 2>/dev/null | "$(ia_python)" -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -59,11 +59,11 @@ if d.get("BackendState") == "Running":
     print((d.get("Self") or {}).get("DNSName", "").rstrip("."))' 2>/dev/null
 }
 
-ts_estado() { ts status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
+ts_estado() { ts status --json 2>/dev/null | "$(ia_python)" -c 'import json,sys; print(json.load(sys.stdin).get("BackendState",""))' 2>/dev/null; }
 
 # A qué puerto de esta Mac manda hoy «tailscale serve» el 443 (vacío si a ninguno).
 ts_destino() {
-  ts serve status --json 2>/dev/null | /usr/bin/python3 -c '
+  ts serve status --json 2>/dev/null | "$(ia_python)" -c '
 import json, re, sys
 try:
     d = json.load(sys.stdin)

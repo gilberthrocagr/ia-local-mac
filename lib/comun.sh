@@ -169,6 +169,11 @@ ia_servidor_arrancar() {
   if [ "$IA_MTP" = "si" ]; then
     args=( "${args[@]}" --spec-type draft-mtp --spec-draft-n-max "$IA_MTP_N" )
   fi
+  # La vista (fotos). Con un tope por imagen: sin él, una foto de 12 MP serían ~12 mil tokens (~2 min).
+  if ia_vista_lista; then
+    args=( "${args[@]}" --mmproj "$IA_VISTA_MMPROJ" --image-max-tokens "$IA_VISTA_TOKENS"
+           --image-min-tokens "$IA_VISTA_TOKENS_MIN" )
+  fi
   # El motor acepta las dos claves (una por línea): la larga de Aider y, si existe, la del iPhone.
   ( umask 077
     { cat "$IA_CLAVE"; [ -s "$IA_CLAVE_IPHONE" ] && cat "$IA_CLAVE_IPHONE"; } > "$IA_CLAVES_MOTOR" )
@@ -293,11 +298,17 @@ ia_iphone_pid() {
   ia_marca_viva "$m" && echo "${m%%|*}"
 }
 
-# ¿El motor $1 arrancó con la página, las dos claves y las herramientas de config.sh? (uno de antes, no)
+# ¿Está la parte de vista del modelo y se pidió en config.sh?
+ia_vista_lista() { [ "$IA_VISTA" = "si" ] && [ -f "$IA_VISTA_MMPROJ" ]; }
+
+# ¿El motor $1 arrancó con la página, las dos claves, las herramientas y la vista de config.sh? (uno de antes, no)
 ia_motor_al_dia() {
   local cmd
   cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
   case "$cmd" in *--webui*"$IA_CLAVES_MOTOR"*|*"$IA_CLAVES_MOTOR"*--webui*) ;; *) return 1 ;; esac
+  if ia_vista_lista; then
+    case "$cmd" in *"--mmproj $IA_VISTA_MMPROJ"*) ;; *) return 1 ;; esac
+  fi
   if [ -n "$IA_HERRAMIENTAS" ]; then
     case "$cmd" in *"--tools $IA_HERRAMIENTAS"*) ;; *) return 1 ;; esac
   else
@@ -324,12 +335,27 @@ ia_pagina_ocupado_por() {
   lsof -nP -iTCP:"$IA_PUERTO_PAGINA" -sTCP:LISTEN -t 2>/dev/null | head -1
 }
 
-ia_pagina_arrancar() {
+# El python de la página: el del sistema. Si no arranca (pasa cuando Xcode se actualiza y falta
+# aceptar su licencia: «sudo xcodebuild -license accept»), el de Homebrew, para que el iPhone no se
+# quede sin página.
+ia_python() {
   local p
+  for p in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    [ -x "$p" ] && "$p" -I -c 'import sqlite3, http.server' >/dev/null 2>&1 && { echo "$p"; return 0; }
+  done
+  echo /usr/bin/python3
+}
+
+ia_pagina_arrancar() {
+  local p py
   ia_rotar_log "$IA_LOGS/pagina.log"
+  py="$(ia_python)"
+  [ "$py" = /usr/bin/python3 ] || echo "$(date '+%Y-%m-%d %H:%M:%S') página: el python del sistema no arranca (¿falta aceptar la licencia de Xcode?): uso $py" >> "$IA_LOGS/pagina.log"
   IA_RAIZ="$IA_RAIZ" IA_ESTADO="$IA_ESTADO" IA_PUERTO="$IA_PUERTO" IA_PUERTO_PAGINA="$IA_PUERTO_PAGINA" \
     IA_CLAVES_MOTOR="$IA_CLAVES_MOTOR" IA_TRABAJOS="$IA_TRABAJOS" IA_TRABAJO_ESPERA="$IA_TRABAJO_ESPERA" \
-    nohup /usr/bin/python3 -I "$IA_RAIZ/lib/pagina.py" >> "$IA_LOGS/pagina.log" 2>&1 < /dev/null &
+    IA_VISTA_TOKENS="$IA_VISTA_TOKENS" IA_IMAGENES="$IA_IMAGENES" IA_IMAGENES_SD="$IA_IMAGENES_SD" \
+    IA_IMAGENES_MODELO="$IA_IMAGENES_MODELO" IA_IMAGENES_TEXTO="$IA_IMAGENES_TEXTO" IA_IMAGENES_VAE="$IA_IMAGENES_VAE" \
+    nohup "$py" -I "$IA_RAIZ/lib/pagina.py" >> "$IA_LOGS/pagina.log" 2>&1 < /dev/null &
   p=$!
   echo "$p|$(ia_arranque_de "$p")" > "$IA_PID_PAGINA"
 }

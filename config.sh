@@ -66,3 +66,18 @@ IA_TRABAJOS="${IA_TRABAJOS:-si}"
 # Si le escribes mientras la Mac trabaja en ese chat, termina primero y después atiende tu mensaje.
 # "no" = tu mensaje para lo que estaba haciendo, como antes.
 IA_TRABAJO_ESPERA="${IA_TRABAJO_ESPERA:-si}"
+# Fotos: la IA mira las imágenes que le mandas (la parte de vista del modelo, 0,93 GB). Cada foto
+# se reduce a lo sumo a IA_VISTA_TOKENS (medido: una foto de 1024×1024 con su pregunta, 18 s). "no" = sin vista.
+IA_VISTA="${IA_VISTA:-si}"
+IA_VISTA_MMPROJ="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
+IA_VISTA_TOKENS="${IA_VISTA_TOKENS:-2048}"
+# Y al menos 1024 por imagen: lo pide el motor para los modelos Qwen-VL (si no, ve peor las fotos chicas).
+IA_VISTA_TOKENS_MIN="${IA_VISTA_TOKENS_MIN:-1024}"
+# Crear imágenes: la orden «generar_imagen» (lib/imagenes.py), con stable-diffusion.cpp y FLUX 3 Image
+# Klein (licencia FLUX Kommunity: personal, y comercial gratis por debajo de 5 M$ al año). El programa
+# se abre solo para cada imagen (~11 GB mientras dibuja) y tarda unos 2 min. "no" = sin imágenes.
+IA_IMAGENES="${IA_IMAGENES:-si}"
+IA_IMAGENES_SD="$IA_RAIZ/motor/sd-master-c48ce01/sd-cli"
+IA_IMAGENES_MODELO="$IA_RAIZ/modelos/imagenes/flux3-image-klein-Q8_0.gguf"
+IA_IMAGENES_TEXTO="$IA_RAIZ/modelos/imagenes/Qwen3VL-4B-Instruct-Q8_0.gguf"
+IA_IMAGENES_VAE="$IA_RAIZ/modelos/imagenes/flux2-vae.safetensors"

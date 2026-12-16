@@ -151,6 +151,26 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 - Para que cada navegador guarde solo lo suyo, como antes: `IA_CHATS=no` en `config.sh` y
   `ia-iphone activar`. Lo que pasa queda en `logs/pagina.log`.
 
+### Fotos e imágenes
+
+- **Mira tus fotos.** En el chat, toca **+** y elige una foto o captura: la IA la mira con la parte
+  de vista del modelo (0,93 GB). Medido en un M1 Max: leer el letrero de una foto de 1024×1024 y
+  contestar, 18 s. Cada foto se reduce a lo sumo a 2048 tokens (`IA_VISTA_TOKENS`); sin ese
+  tope, una foto del iPhone de 12 MP serían unos 12 mil (~2 min).
+- **Crea imágenes.** Pídele «dibújame…», «hazme una imagen de…»: la IA usa la orden
+  `generar_imagen` y la imagen sale en la respuesta (🎨 Crea una imagen). La hace esta Mac, sin
+  internet, con [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) y
+  FLUX 3 Image Klein. Medido en un M1 Max: unos 2 min 30 s por imagen de 1024×1024. Escribe bien
+  textos en español dentro de la imagen («¡Hola, señora!», con ¡ y ñ).
+- Las imágenes quedan en `estado/imagenes/` con un nombre imposible de adivinar. La página las da
+  sin clave (una imagen no puede mandarla), pero solo llega quien entra por tu Tailscale.
+- Lo que pides dibujar no se guarda en el registro (`logs/imagenes.log`), solo cuánto tardó.
+- Mientras dibuja usa unos 11 GB más de RAM, y al terminar los suelta. Si la Mac va justa,
+  las otras apps se vuelven lentas esos 2 minutos.
+- Licencia de FLUX 3 Image Klein (FLUX Kommunity): uso personal, y comercial gratis si tu empresa
+  factura menos de 5 millones de dólares al año.
+- Para quitarlas: `IA_VISTA=no` o `IA_IMAGENES=no` en `config.sh` y `ia-iphone activar`.
+
 ## La RAM
 
 - **Abierta ocupa unos 34 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
@@ -188,7 +208,7 @@ git clone https://github.com/gilberthrocagr/ia-local-mac.git ~/proyectos/ia-loca
 ~/proyectos/ia-local-mac/instalar.sh
 ```
 
-Baja el motor y el modelo (~29 GB) comprobando sus huellas, instala Aider con
+Baja el motor y el modelo (~29 GB), la vista y lo de crear imágenes (~12 GB) comprobando sus huellas, instala Aider con
 [uv](https://docs.astral.sh/uv/) (`brew install uv` si no lo tienes) y deja las órdenes en
 `~/.local/bin`. Si la descarga se corta, vuelve a ejecutarlo y sigue donde iba.
 
@@ -202,7 +222,7 @@ sola vez poniéndolo delante de la orden, por ejemplo `IA_REPOSO_SEGUNDOS=60 ia`
 
 ```bash
 python3 pruebas/probar_ordenes.py   # las órdenes: prender, compartir, apagar, seguridad...
-/usr/bin/python3 pruebas/probar_chats.py   # los chats guardados en la Mac (sin el modelo)
+python3 pruebas/probar_chats.py    # los chats, fotos e imágenes en la Mac (sin el modelo)
 pruebas/probar-codigo.sh            # 5 tareas de programación con sus tests
 pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
 ```
@@ -210,4 +230,5 @@ pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
 ## Licencias
 
 Este repositorio: MIT. Lo que instala tiene la suya: llama.cpp (MIT), Qwen3.8-27B (Apache 2.0),
-Aider (Apache 2.0).
+Aider (Apache 2.0), stable-diffusion.cpp (MIT), FLUX 3 Image Klein (FLUX Kommunity License),
+Qwen3-VL-4B (Apache 2.0) y el VAE de FLUX.2 (Apache 2.0).

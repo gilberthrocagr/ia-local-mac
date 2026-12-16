@@ -2,6 +2,8 @@
 
 - Sin herramientas: corta la 1.ª respuesta de cada chat a la mitad y falla las FALLAS (2) primeras veces
   que la página la pide de nuevo.
+- Si el mensaje dice «dibuja», pide la orden generar_imagen (la página de prueba la hace con
+  IA_IMAGENES_SD: el programa de verdad tarda ~2,5 min; uno de mentira que copie un PNG, al momento).
 - Con herramientas: pide una orden (`ls ~/carpeta-de-prueba`) y contesta. Si el mensaje dice «largo»,
   pide 12 órdenes seguidas (~65 s de trabajo), para salir de Safari a mitad.
 - Las órdenes (/tools) no se ejecutan: contesta siempre lo mismo.
@@ -144,8 +146,22 @@ def _con_ordenes(self, d):
     self.send_header("Transfer-Encoding", "chunked"); self.end_headers()
     ultimo_usuario = max(i for i, m in enumerate(d["messages"]) if m["role"] == "user")
     hechas = sum(1 for m in d["messages"][ultimo_usuario:] if m["role"] == "tool")
-    largo = "largo" in (d["messages"][ultimo_usuario].get("content") or "")
-    if ultimo["role"] == "tool" and largo and hechas < 12:
+    pedido = d["messages"][ultimo_usuario].get("content") or ""
+    fotos = sum(1 for x in pedido if isinstance(x, dict) and x.get("type") == "image_url") if isinstance(pedido, list) else 0
+    texto = pedido if isinstance(pedido, str) else " ".join(x.get("text", "") for x in pedido if isinstance(x, dict))
+    if fotos:
+        log("el mensaje trae %d foto(s)" % fotos)
+    largo = "largo" in texto
+    dibujo = "dibuja" in texto.lower()
+    if dibujo and hechas == 0:      # como la IA de verdad: pide la orden de crear una imagen
+        args = json.dumps({"prompt": "an orange cat sleeping on a laptop keyboard, a small sign that says 'Hecho en la Mac'"})
+        partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "voy a dibujar"}),
+                  trozo({"tool_calls": [{"index": 0, "id": "t-%d" % int(time.time()*1000), "type": "function", "function": {"name": "generar_imagen", "arguments": args}}]}),
+                  trozo({}, "tool_calls")]
+    elif ultimo["role"] == "tool" and dibujo:
+        partes = [trozo({"role": "assistant", "content": None}), trozo({"content": "¡Listo! Ahí tienes el gato."}),
+                  trozo({}, "stop", timings={"predicted_n": 8, "predicted_ms": 400.0, "prompt_n": 20, "prompt_ms": 50.0})]
+    elif ultimo["role"] == "tool" and largo and hechas < 12:
         args = json.dumps({"command": "ls ~/carpeta-%d" % (hechas + 1)})
         partes = [trozo({"role": "assistant", "content": None})] + [trozo({"reasoning_content": "paso %d " % (hechas + 1)}) for i in range(5)]
         partes += [trozo({"content": "\n\nSigo con la carpeta %d." % (hechas + 1)}),

@@ -22,6 +22,8 @@ import subprocess
 import threading
 import time
 
+import imagenes  # noqa: E402  (lib/imagenes.py: la orden «generar_imagen»)
+
 MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 100)   # como «Agentic turns» de la página
 GUARDAR_SEGUNDOS = 2 * 3600     # cuánto se guarda la respuesta de un trabajo terminado para retomarla
 PING = b": ping\n\n"            # la página ignora estas líneas; mantienen viva la conexión
@@ -31,6 +33,8 @@ ESPERA = "⏳ Termino lo anterior y sigo con esto.\n\n"   # un mensaje que lleg�
 PARTE_HISTORIAL = float(os.environ.get("IA_HISTORIAL_PARTE") or 0.5)
 PARTE_TRABAJO = float(os.environ.get("IA_TRABAJO_PARTE") or 0.8)
 RECORTE = "\n… (recortado: era muy largo para lo que le cabe a la IA)"
+# Lo que ocupa una foto para la IA (el tope por imagen que se le da al motor, ver IA_VISTA_TOKENS).
+IMAGEN_TOKENS = int(os.environ.get("IA_VISTA_TOKENS") or 2048) + 16
 
 # Cómo se ve cada orden en la respuesta: icono, verbo y qué argumento enseñar.
 ORDENES = {
@@ -42,6 +46,7 @@ ORDENES = {
     "grep_search": ("🔎", "Busca", "pattern"),
     "get_info": ("ℹ️", "Mira la Mac", None),
     "get_datetime": ("🕐", "Mira la fecha y hora", None),
+    "generar_imagen": ("🎨", "Crea una imagen", "prompt"),
 }
 CON_SALIDA = {"exec_shell_command", "grep_search", "file_glob_search"}
 
@@ -57,8 +62,37 @@ def es_trabajo(cabeceras, cuerpo):
             and isinstance(cuerpo.get("messages"), list) and bool(conversacion(cabeceras.get("X-Conversation-Id"))))
 
 
+def sin_imagenes(objeto):
+    """Una copia sin las fotos y cuántas tenía. Una foto va como texto en base64 (cientos de miles de
+    letras), pero el motor la mira como una imagen: ocupa a lo sumo IMAGEN_TOKENS."""
+    n = 0
+
+    def limpiar(x):
+        nonlocal n
+        if isinstance(x, dict):
+            if x.get("type") in ("image_url", "input_image", "image"):
+                n += 1
+                return {"type": "text", "text": "[imagen]"}
+            return {k: limpiar(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [limpiar(v) for v in x]
+        if isinstance(x, str) and x.startswith("data:") and ";base64," in x[:120]:
+            n += 1
+            return "[archivo]"
+        return x
+
+    return limpiar(objeto), n
+
+
 def contar(host, puerto, autorizacion, objeto):
     """Cuántos tokens ocupa (los cuenta el motor; si no contesta, se estima por lo alto)."""
+    fotos = 0
+    if not isinstance(objeto, str):
+        objeto, fotos = sin_imagenes(objeto)
+    return contar_texto(host, puerto, autorizacion, objeto) + fotos * IMAGEN_TOKENS
+
+
+def contar_texto(host, puerto, autorizacion, objeto):
     texto = objeto if isinstance(objeto, str) else json.dumps(objeto, ensure_ascii=False)
     try:
         c = http.client.HTTPConnection(host, puerto, timeout=60)
@@ -410,6 +444,8 @@ class Trabajo:
         self.ordenes += 1
         if nombre == "get_datetime":
             res, bien = fecha_y_hora(), True
+        elif nombre == "generar_imagen":
+            return self.imagen(args)
         else:
             extra = {"x-tool-cwd": self.cwd} if self.cwd else None
             c, r = self.motor("/tools", json.dumps({"tool": nombre, "params": args}, ensure_ascii=True).encode("ascii"), extra)
@@ -439,6 +475,24 @@ class Trabajo:
         self.texto(pie(nombre, res, bien))
         return res
 
+    def imagen(self, args):
+        """La orden «generar_imagen»: la dibuja la Mac y se ve en la respuesta, debajo de la orden."""
+        self.texto("\n_⏳ Dibujando: tarda unos 2 minutos…_\n")
+        try:
+            nombre, w, h, seg = imagenes.crear(args.get("prompt"), args.get("width"), args.get("height"),
+                                               self.cancelado)
+        except imagenes.NoSePudo as e:
+            if self.cancelado.is_set():
+                raise Cancelado()
+            res = "Error: no se pudo crear la imagen: %s" % e
+            self.texto(pie("generar_imagen", res, False))
+            return res
+        self.log("chat %s…: la Mac creó una imagen de %dx%d en %.0f s" % (self.conv[:8], w, h, seg))
+        self.texto("\n![Imagen creada](%s%s)\n\n_%d×%d · %d min %02d s_\n\n"
+                   % (imagenes.RUTA_WEB, nombre, w, h, seg // 60, seg % 60))
+        return ("Listo: la imagen de %d×%d ya se le está mostrando al usuario en el chat, justo debajo de "
+                "esta orden. No repitas el enlace ni pongas la imagen otra vez en tu respuesta." % (w, h))
+
     def esperar_anterior(self):
         """Llegó un mensaje mientras la Mac trabajaba en este chat: primero termina lo anterior."""
         a = self.anterior
@@ -462,7 +516,7 @@ class Trabajo:
         if not self.contexto:
             return mensajes
         limite = int(self.contexto * PARTE_TRABAJO)
-        if len(json.dumps(mensajes, ensure_ascii=False)) / 2 < limite:
+        if len(json.dumps(sin_imagenes(mensajes)[0], ensure_ascii=False)) / 2 < limite:
             return mensajes                    # cabe de sobra: ni se cuenta
         total = contar(self.host, self.puerto, self.autorizacion, mensajes)
         if total <= limite:
