@@ -51,6 +51,8 @@ TOPE_BAJADA = 4 * 1024 * 1024       # lo que se manda, más o menos, en cada tan
 ESPERA_MAX = float(os.environ.get("IA_CHATS_ESPERA") or 25)   # lo que espera /ia-chats/esperar sin novedades
 COPIAS = 7                          # copias diarias de la base que se guardan
 TRABAJOS_EN_LA_MAC = (os.environ.get("IA_TRABAJOS") or "si") == "si"   # no: la página dirige, como antes
+# Un mensaje que llega mientras la Mac trabaja en ese chat espera a que termine; «no»: lo para, como antes.
+ESPERAR_AL_ANTERIOR = (os.environ.get("IA_TRABAJO_ESPERA") or "si") == "si"
 
 # Cabeceras que son de cada tramo de la conexión y no se pasan.
 SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
@@ -173,15 +175,18 @@ class Base:
             fila = self.c.execute("SELECT mensajes FROM trabajos WHERE huella=?", (self.huella_texto(texto),)).fetchone()
         return json.loads(fila[0]) if fila else None
 
-    def mensaje_de_respuesta(self, conv, empezo):
-        """El mensaje de la IA que creó la página justo antes de pedir la respuesta (o None)."""
+    def mensaje_de_respuesta(self, conv, empezo, excepto=()):
+        """El mensaje de la IA que creó la página justo antes de pedir la respuesta (o None). «excepto»:
+        los de otros trabajos del chat (un mensaje que esperaba llega poco después del anterior)."""
+        excepto = [x for x in excepto if x]
         with self.candado:
             fila = self.c.execute(
                 "SELECT id FROM registros WHERE tipo='m' AND borrado=0"
                 " AND json_extract(datos, '$.convId')=? AND json_extract(datos, '$.role')='assistant'"
-                " AND json_extract(datos, '$.timestamp') BETWEEN ? AND ?"
+                " AND json_extract(datos, '$.timestamp') BETWEEN ? AND ?" +
+                "".join(" AND id<>?" for _ in excepto) +
                 " ORDER BY json_extract(datos, '$.timestamp') DESC LIMIT 1",
-                (conv, (empezo - 120) * 1000, (empezo + 10) * 1000)).fetchone()
+                [conv, (empezo - 120) * 1000, (empezo + 10) * 1000] + excepto).fetchone()
         return fila[0] if fila else None
 
     def poner_respuesta(self, mid, contenido, razonamiento):
@@ -847,7 +852,10 @@ class Manejador(BaseHTTPRequestHandler):
         with TRABAJOS_CANDADO:
             viejo = TRABAJOS.get(conv)
             TRABAJOS[conv] = t
-        if viejo is not None and not viejo.listo:
+        if viejo is not None and not viejo.listo and ESPERAR_AL_ANTERIOR:
+            log("chat %s…: llegó otro mensaje; espera a que la Mac termine lo anterior" % conv[:8])
+            t.anterior, t.preparar = viejo, tras_el_anterior
+        elif viejo is not None and not viejo.listo:
             log("chat %s…: llegó otro mensaje, paro el trabajo anterior" % conv[:8])
             viejo.cancelar()
             with viejo.cond:
@@ -970,6 +978,44 @@ def trabajo_de(valor):
         return TRABAJOS.get(trabajos.conversacion(valor))
 
 
+def completar_ordenes(mensajes):
+    """Cada orden con su resultado: si falta alguno (el trabajo se cortó), el motor rechazaría el chat."""
+    salida, faltan = [], []
+    for m in mensajes:
+        if faltan and m.get("role") != "tool":
+            salida += [{"role": "tool", "tool_call_id": i, "content": "(no llegó a ejecutarse)"} for i in faltan]
+            faltan = []
+        salida.append(m)
+        if m.get("role") == "assistant":
+            faltan = [c.get("id") for c in m.get("tool_calls") or [] if isinstance(c, dict)]
+        elif m.get("role") == "tool" and m.get("tool_call_id") in faltan:
+            faltan.remove(m["tool_call_id"])
+    salida += [{"role": "tool", "tool_call_id": i, "content": "(no llegó a ejecutarse)"} for i in faltan]
+    return salida
+
+
+def tras_el_anterior(t):
+    """El mensaje esperó a que terminara el trabajo anterior del chat. La página mandó esa respuesta como
+    la tenía (a medias, o nada): se cambia por lo que la Mac hizo de verdad, con sus órdenes."""
+    a = t.anterior
+    mensajes = t.cuerpo.get("messages") or []
+    k = len(a.roles)
+    previos = [m.get("role") if isinstance(m, dict) else None for m in mensajes[:k]]
+    if k == 0 or len(mensajes) <= k or previos != a.roles or mensajes[k - 1] != a.ultimo_pedido:
+        log("chat %s…: el mensaje nuevo no sigue al anterior; va como lo tenía la página" % t.conv[:8])
+        return
+    resto = mensajes[k:]
+    con_razon = any(isinstance(m, dict) and m.get("role") == "assistant" and "reasoning_content" in m for m in mensajes)
+    if isinstance(resto[0], dict) and resto[0].get("role") == "assistant" and not resto[0].get("tool_calls"):
+        con_razon = "reasoning_content" in resto[0]
+        resto = resto[1:]                     # la respuesta a medias que tenía la página
+    hecho = completar_ordenes(a.nuevos) if a.nuevos else \
+        [{"role": "assistant", "content": "".join(a.contenido)}]
+    if not con_razon:                         # la página está puesta para no mandar lo que pensó
+        hecho = [{k2: v for k2, v in m.items() if k2 != "reasoning_content"} for m in hecho]
+    t.cuerpo["messages"] = list(a.cuerpo.get("messages") or []) + hecho + resto
+
+
 def trabajo_terminado(t):
     como = "paró" if t.cancelado.is_set() else "terminó"
     log("chat %s…: la Mac %s el trabajo (%d órdenes, %d s)" % (t.conv[:8], como, t.ordenes, time.time() - t.empezo))
@@ -986,7 +1032,13 @@ def poner_avance(t):
     """Lo que lleva el trabajo queda en su chat, como si la página lo hubiera guardado."""
     try:
         if t.mensaje is None:
-            t.mensaje = BASE.mensaje_de_respuesta(t.conv, t.empezo)   # la página aún no lo subió
+            otros, a = [], t.anterior
+            while a is not None:
+                otros.append(a.mensaje)
+                a = a.anterior
+            if t.anterior is not None and t.anterior.mensaje is None and not t.anterior.listo:
+                return               # primero que el anterior encuentre el suyo
+            t.mensaje = BASE.mensaje_de_respuesta(t.conv, t.empezo, otros)   # la página aún no lo subió
             if t.mensaje is None:
                 return
         BASE.poner_respuesta(t.mensaje, "".join(t.contenido), "".join(t.razonamiento))
@@ -1003,7 +1055,12 @@ def avances_de_trabajos():
         with TRABAJOS_CANDADO:
             lista = list(TRABAJOS.values())
         for t in lista:
-            poner_avance(t)
+            cadena = []
+            while t is not None:      # y los anteriores, si un mensaje nuevo espera detrás
+                cadena.append(t)
+                t = t.anterior
+            for t in reversed(cadena):   # del más viejo al más nuevo
+                poner_avance(t)
 
 
 def limpiar_trabajos():

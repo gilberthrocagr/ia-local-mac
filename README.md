@@ -131,8 +131,11 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 - La respuesta sale como un solo mensaje: lo que la IA escribe y cada orden con un trozo de su
   resultado (▶ Ejecuta, 📄 Lee, ✏️ Edita…). Lo que piensa va en «Reasoning».
 - No pregunta antes de cada orden («Allow»): hace todo sola, también borrar o cambiar archivos.
-- El botón de parar de la página también para el trabajo en la Mac. Un mensaje nuevo en el
-  mismo chat para el trabajo anterior.
+- El botón de parar de la página también para el trabajo en la Mac.
+- Si le escribes mientras trabaja, no se corta: termina primero y después atiende tu mensaje.
+  Si la página está mirando el trabajo, tu mensaje queda en gris y se manda solo al terminar; si
+  no, la respuesta empieza con «⏳ Termino lo anterior y sigo con esto». Para que tu mensaje pare
+  lo anterior, como antes: `IA_TRABAJO_ESPERA=no` en `config.sh` y `ia-iphone activar`.
 - En el siguiente mensaje, la IA ve lo que hizo con sus órdenes y resultados completos.
 - Lo ves en vivo: al volver a Safari, la página se vuelve a conectar sola en unos segundos.
   Además, la Mac guarda en el chat lo que lleva cada 3 s: si abres la página después, o desde

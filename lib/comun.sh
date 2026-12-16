@@ -328,7 +328,7 @@ ia_pagina_arrancar() {
   local p
   ia_rotar_log "$IA_LOGS/pagina.log"
   IA_RAIZ="$IA_RAIZ" IA_ESTADO="$IA_ESTADO" IA_PUERTO="$IA_PUERTO" IA_PUERTO_PAGINA="$IA_PUERTO_PAGINA" \
-    IA_CLAVES_MOTOR="$IA_CLAVES_MOTOR" IA_TRABAJOS="$IA_TRABAJOS" \
+    IA_CLAVES_MOTOR="$IA_CLAVES_MOTOR" IA_TRABAJOS="$IA_TRABAJOS" IA_TRABAJO_ESPERA="$IA_TRABAJO_ESPERA" \
     nohup /usr/bin/python3 -I "$IA_RAIZ/lib/pagina.py" >> "$IA_LOGS/pagina.log" 2>&1 < /dev/null &
   p=$!
   echo "$p|$(ia_arranque_de "$p")" > "$IA_PID_PAGINA"

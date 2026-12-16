@@ -63,3 +63,6 @@ IA_IPHONE_REPOSO_SEGUNDOS="${IA_IPHONE_REPOSO_SEGUNDOS:-7200}"
 # Cuando la IA usa herramientas, el trabajo lo hace esta Mac (lib/trabajos.py) y sigue aunque
 # cierres la página. "no" = lo dirige la página, como antes (se para al cerrar Safari).
 IA_TRABAJOS="${IA_TRABAJOS:-si}"
+# Si le escribes mientras la Mac trabaja en ese chat, termina primero y después atiende tu mensaje.
+# "no" = tu mensaje para lo que estaba haciendo, como antes.
+IA_TRABAJO_ESPERA="${IA_TRABAJO_ESPERA:-si}"

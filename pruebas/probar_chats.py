@@ -9,6 +9,7 @@ Uso: /usr/bin/python3 pruebas/probar_chats.py
 """
 import gzip
 import http.client
+import importlib.util
 import json
 import os
 import shutil
@@ -480,6 +481,82 @@ def main():
         fila = sqlite3.connect(os.path.join(estado, "chats", "chats.sqlite")).execute(
             "SELECT datos FROM registros WHERE tipo='m' AND id='m-t5'").fetchone()
         prueba("avance: lo que cambias a mano no se pisa", fila and json.loads(fila[0])["content"] == "Esto lo escribí yo")
+
+        # un mensaje que llega mientras la Mac trabaja en ese chat: espera, no para lo anterior
+        def mandar(conv, mensajes):
+            c = json.dumps({"stream": True, "tools": HERR, "messages": mensajes}).encode()
+            s = socket.create_connection(("127.0.0.1", pp))
+            s.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " + CLAVE.encode() +
+                      b"\r\nX-Conversation-Id: " + conv.encode() + b"::falso\r\nContent-Type: application/json"
+                      b"\r\nContent-Length: %d\r\n\r\n%s" % (len(c), c))
+            return s
+
+        def leer_todo(s):
+            datos = b""
+            s.settimeout(30)
+            while not datos.endswith(b"0\r\n\r\n"):
+                d = s.recv(65536)
+                if not d:
+                    break
+                datos += d
+            s.close()
+            return datos
+
+        antes = len(PEDIDOS)
+        primero = [{"role": "user", "content": "orden lenta seis"}]
+        s1 = mandar("chat-t6", primero)
+        s1.recv(300)
+        s1.close()                         # la página se fue a mitad
+        time.sleep(1)
+        s2 = mandar("chat-t6", primero + [{"role": "assistant", "content": "\n\n▶ **Ejecuta** `sleep 4; e",
+                                           "reasoning_content": "voy a mirar"},
+                                          {"role": "user", "content": "y otra cosa"}])
+        datos6 = leer_todo(s2)
+        texto6 = texto_de(leer_sse(datos6.replace(b"\r\n", b"\n"))[0])
+        nuevos = PEDIDOS[antes:]
+        donde = lambda f: next((i for i, x in enumerate(nuevos) if f(x["messages"])), None)
+        fin_1 = donde(lambda m: m[0]["content"] == "orden lenta seis" and m[-1]["role"] == "tool" and len(m) == 3)
+        empieza_2 = donde(lambda m: m[-1].get("content") == "y otra cosa")
+        roles = [x["role"] for x in nuevos[empieza_2]["messages"]] if empieza_2 is not None else []
+        prueba("espera: un mensaje nuevo no para lo que la Mac estaba haciendo",
+               fin_1 is not None and empieza_2 is not None and fin_1 < empieza_2, "%s, %s" % (fin_1, empieza_2))
+        prueba("espera: la página ve que espera y luego la respuesta",
+               texto6.startswith("⏳ Termino lo anterior") and "Listo: hola-desde-la-mac" in texto6, texto6[:60])
+        prueba("espera: la IA recibe lo anterior entero, con sus órdenes (no el trozo de la página)",
+               roles == ["user", "assistant", "tool", "assistant", "user"]
+               and nuevos[empieza_2]["messages"][1].get("tool_calls")
+               and "reasoning_content" in nuevos[empieza_2]["messages"][1], str(roles))
+        registro = open(os.path.join(tmp, "pagina.log"), encoding="utf-8").read()
+        prueba("espera: lo anota el registro", "espera a que la Mac termine lo anterior" in registro
+               and "sigue con el mensaje que esperaba" in registro)
+
+        # «parar» mientras espera: para los dos
+        antes = len(PEDIDOS)
+        s1 = mandar("chat-t7", [{"role": "user", "content": "orden lenta siete"}])
+        s1.recv(300)
+        time.sleep(1)
+        s2 = mandar("chat-t7", [{"role": "user", "content": "orden lenta siete"}, {"role": "user", "content": "otra"}])
+        s2.recv(300)
+        t0 = time.time()
+        st, _ = pedir(pp, "DELETE", "/v1/stream?conv_id=chat-t7::falso")
+        datos7 = leer_todo(s2)
+        rapido = time.time() - t0
+        s1.close()
+        time.sleep(4.5)
+        siguio = [x for x in PEDIDOS[antes:] if x["messages"][-1]["role"] == "tool" or x["messages"][-1].get("content") == "otra"]
+        prueba("espera: «parar» para lo anterior y lo que esperaba",
+               st == 200 and rapido < 3 and "Lo paraste" in texto_de(leer_sse(datos7.replace(b"\r\n", b"\n"))[0])
+               and not siguio, "%.1f s, %d pedidos de más" % (rapido, len(siguio)))
+
+        # una orden sin resultado (el trabajo se cortó a mitad) se completa, si no el motor rechaza el chat
+        spec = importlib.util.spec_from_file_location("pagina_prueba", str(RAIZ / "lib" / "pagina.py"))
+        pn = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pn)
+        cortado = [{"role": "assistant", "content": "", "tool_calls": [{"id": "a"}, {"id": "b"}]},
+                   {"role": "tool", "tool_call_id": "a", "content": "ok"}]
+        hecho = pn.completar_ordenes(cortado)
+        prueba("espera: una orden que no llegó a ejecutarse lleva su resultado",
+               [m.get("tool_call_id") for m in hecho] == [None, "a", "b"] and "no llegó" in hecho[-1]["content"])
 
         # sin herramientas o sin chat: pasa al motor como antes
         antes = len(PEDIDOS)

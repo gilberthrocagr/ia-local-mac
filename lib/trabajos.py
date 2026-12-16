@@ -25,6 +25,7 @@ import time
 MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 100)   # como «Agentic turns» de la página
 GUARDAR_SEGUNDOS = 2 * 3600     # cuánto se guarda la respuesta de un trabajo terminado para retomarla
 PING = b": ping\n\n"            # la página ignora estas líneas; mantienen viva la conexión
+ESPERA = "⏳ Termino lo anterior y sigo con esto.\n\n"   # un mensaje que llegó mientras trabajaba
 
 # Cómo se ve cada orden en la respuesta: icono, verbo y qué argumento enseñar.
 ORDENES = {
@@ -172,6 +173,11 @@ class Trabajo:
         self.razonamiento = []   # y como lo que piensa la IA («Reasoning»)
         self.mensaje = None      # el mensaje de la página donde va la respuesta (si ya llegó a la Mac)
         self.nuevos = []         # los mensajes de verdad (con las órdenes) que agregó el trabajo
+        mensajes = cuerpo.get("messages") or []
+        self.roles = [m.get("role") if isinstance(m, dict) else None for m in mensajes]   # lo que mandó la página
+        self.ultimo_pedido = mensajes[-1] if mensajes else None
+        self.anterior = None     # otro trabajo del mismo chat que seguía: este espera a que termine
+        self.preparar = None     # lo llama al terminar el anterior (pagina.py junta los mensajes)
         self.ordenes = 0
         self.razono = False
         self.id = None
@@ -219,6 +225,9 @@ class Trabajo:
         threading.Thread(target=self.latir, daemon=True).start()
 
     def cancelar(self):
+        a = self.anterior
+        if a is not None and not a.listo:
+            a.cancelar()         # «parar» también para lo que este esperaba
         if self.listo:
             return
         self.cancelado.set()
@@ -397,10 +406,28 @@ class Trabajo:
         self.texto(pie(nombre, res, bien))
         return res
 
+    def esperar_anterior(self):
+        """Llegó un mensaje mientras la Mac trabajaba en este chat: primero termina lo anterior."""
+        a = self.anterior
+        if a is None:
+            return
+        self.texto(ESPERA)
+        while not a.listo:
+            if self.cancelado.is_set():
+                raise Cancelado()
+            with a.cond:
+                a.cond.wait_for(lambda: a.listo, 1)
+        if self.cancelado.is_set():
+            raise Cancelado()
+        self.log("chat %s…: la Mac sigue con el mensaje que esperaba" % self.conv[:8])
+        if self.preparar is not None:
+            self.preparar(self)
+
     def correr(self):
         DESPIERTA.mas()
         final = None
         try:
+            self.esperar_anterior()
             mensajes = list(self.cuerpo.get("messages") or [])
             for paso in range(MAX_PASOS):
                 mensaje, ordenes, final = self.turno(mensajes, paso)
