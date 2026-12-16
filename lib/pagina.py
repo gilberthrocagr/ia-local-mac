@@ -942,6 +942,19 @@ class Manejador(BaseHTTPRequestHandler):
         pos = max(0, desde)
         if desde >= 0:
             log("chat %s…: la página mira el trabajo (desde el byte %d de %d)" % (t.conv[:8], desde, len(t.buf)))
+        if t.esperando():
+            # Este mensaje espera a lo anterior: la página se lleva el aviso «⏳ Termino lo anterior…» y deja
+            # de mirar. Así ve en el chat, en vivo, lo que la Mac hace con lo anterior (ver fin_de_espera).
+            with t.cond:
+                t.cond.wait_for(lambda: t.aviso_puesto or not t.esperando(), 5)
+            if t.esperando():
+                with t.cond:
+                    trozo = bytes(t.buf[pos:]).replace(trabajos.PING, b"")
+                fin = trozo + t.fin_de_espera()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(fin), fin))
+                self.wfile.write(b"0\r\n\r\n")
+                log("chat %s…: este mensaje espera a lo anterior; la página ve en el chat cómo avanza" % t.conv[:8])
+                return
         try:
             while True:
                 with t.cond:

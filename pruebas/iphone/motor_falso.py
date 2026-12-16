@@ -161,7 +161,7 @@ def _con_ordenes(self, d):
     elif ultimo["role"] == "tool" and dibujo:
         partes = [trozo({"role": "assistant", "content": None}), trozo({"content": "¡Listo! Ahí tienes el gato."}),
                   trozo({}, "stop", timings={"predicted_n": 8, "predicted_ms": 400.0, "prompt_n": 20, "prompt_ms": 50.0})]
-    elif ultimo["role"] == "tool" and largo and hechas < 12:
+    elif ultimo["role"] == "tool" and largo and hechas < int(os.environ.get("ORDENES_LARGO") or 12):
         args = json.dumps({"command": "ls ~/carpeta-%d" % (hechas + 1)})
         partes = [trozo({"role": "assistant", "content": None})] + [trozo({"reasoning_content": "paso %d " % (hechas + 1)}) for i in range(5)]
         partes += [trozo({"content": "\n\nSigo con la carpeta %d." % (hechas + 1)}),

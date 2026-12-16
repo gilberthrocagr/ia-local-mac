@@ -553,8 +553,26 @@ def main():
         s2 = mandar("chat-t6", primero + [{"role": "assistant", "content": "\n\n▶ **Ejecuta** `sleep 4; e",
                                            "reasoning_content": "voy a mirar"},
                                           {"role": "user", "content": "y otra cosa"}])
-        datos6 = leer_todo(s2)
-        texto6 = texto_de(leer_sse(datos6.replace(b"\r\n", b"\n"))[0])
+        t0 = time.time()
+        datos6a = leer_todo(s2)               # mientras espera: se lleva el aviso y deja de mirar
+        rapido6 = time.time() - t0
+        texto6a = texto_de(leer_sse(datos6a.replace(b"\r\n", b"\n"))[0])
+        st, lk = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t6::falso"]})
+        en_espera = [x for x in json.loads(lk) if x.get("conversation_id") == "chat-t6::falso"]
+        st, re6 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t6::falso&from=0")
+        texto6r = texto_de(leer_sse(re6)[0])
+        prueba("espera: la página se lleva el aviso y deja de mirar (así ve en el chat cómo avanza lo anterior)",
+               rapido6 < 7 and texto6a.startswith("⏳ Termino lo anterior") and "Listo:" not in texto6a
+               and en_espera and en_espera[0]["is_done"] and texto6r.startswith("⏳ Termino lo anterior")
+               and "Listo:" not in texto6r, "%.1f s %s" % (rapido6, en_espera))
+        for _ in range(60):                   # cuando lo anterior termina, este empieza y la página lo retoma
+            st, lk = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t6::falso"]})
+            x = [y for y in json.loads(lk) if y.get("conversation_id") == "chat-t6::falso"]
+            if x and x[0].get("completed_at"):
+                break
+            time.sleep(0.5)
+        st, datos6 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t6::falso&from=0")
+        texto6 = texto_de(leer_sse(datos6)[0])
         nuevos = PEDIDOS[antes:]
         donde = lambda f: next((i for i, x in enumerate(nuevos) if f(x["messages"])), None)
         fin_1 = donde(lambda m: m[0]["content"] == "orden lenta seis" and m[-1]["role"] == "tool" and len(m) == 3)
@@ -562,7 +580,7 @@ def main():
         roles = [x["role"] for x in nuevos[empieza_2]["messages"]] if empieza_2 is not None else []
         prueba("espera: un mensaje nuevo no para lo que la Mac estaba haciendo",
                fin_1 is not None and empieza_2 is not None and fin_1 < empieza_2, "%s, %s" % (fin_1, empieza_2))
-        prueba("espera: la página ve que espera y luego la respuesta",
+        prueba("espera: al retomarlo, la página ve el aviso y luego la respuesta",
                texto6.startswith("⏳ Termino lo anterior") and "Listo: hola-desde-la-mac" in texto6, texto6[:60])
         prueba("espera: la IA recibe lo anterior entero, con sus órdenes (no el trozo de la página)",
                roles == ["user", "assistant", "tool", "assistant", "user"]
@@ -578,16 +596,22 @@ def main():
         s1.recv(300)
         time.sleep(1)
         s2 = mandar("chat-t7", [{"role": "user", "content": "orden lenta siete"}, {"role": "user", "content": "otra"}])
-        s2.recv(300)
+        leer_todo(s2)
         t0 = time.time()
         st, _ = pedir(pp, "DELETE", "/v1/stream?conv_id=chat-t7::falso")
-        datos7 = leer_todo(s2)
+        for _ in range(20):
+            st7, lk = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t7::falso"]})
+            x = [y for y in json.loads(lk) if y.get("conversation_id") == "chat-t7::falso"]
+            if x and x[0].get("completed_at"):
+                break
+            time.sleep(0.2)
         rapido = time.time() - t0
+        _, datos7 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t7::falso&from=0")
         s1.close()
         time.sleep(4.5)
         siguio = [x for x in PEDIDOS[antes:] if x["messages"][-1]["role"] == "tool" or x["messages"][-1].get("content") == "otra"]
         prueba("espera: «parar» para lo anterior y lo que esperaba",
-               st == 200 and rapido < 3 and "Lo paraste" in texto_de(leer_sse(datos7.replace(b"\r\n", b"\n"))[0])
+               st == 200 and rapido < 3 and "Lo paraste" in texto_de(leer_sse(datos7)[0])
                and not siguio, "%.1f s, %d pedidos de más" % (rapido, len(siguio)))
 
         # un trabajo largo que se acerca a lo que le cabe a la IA: se recortan sus resultados más viejos

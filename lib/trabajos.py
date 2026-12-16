@@ -243,6 +243,7 @@ class Trabajo:
         self.roles = [m.get("role") if isinstance(m, dict) else None for m in mensajes]   # lo que mandó la página
         self.ultimo_pedido = mensajes[-1] if mensajes else None
         self.anterior = None     # otro trabajo del mismo chat que seguía: este espera a que termine
+        self.aviso_puesto = False   # ya va en el buf el «⏳ Termino lo anterior…»
         self.contexto = 0        # tokens que le caben a la IA (lo pone pagina.py; 0 = no se mira)
         self.preparar = None     # lo llama al terminar el anterior (pagina.py junta los mensajes)
         self.ordenes = 0
@@ -305,8 +306,24 @@ class Trabajo:
         except OSError:
             pass
 
+    def esperando(self):
+        """¿Este mensaje aún espera a que la Mac termine lo anterior del chat? (el suyo no ha empezado)"""
+        a = self.anterior
+        return a is not None and not a.listo and not self.listo and not self.cancelado.is_set()
+
+    def fin_de_espera(self):
+        """Cierre solo para la página mientras este mensaje espera: su respuesta queda en «⏳ Termino lo
+        anterior…» y la página deja de mirarla. Si se quedara mirándola, solo vería ese aviso (y latidos)
+        durante todo lo anterior, como trabada. Sin mirar nada, trae el chat de la Mac, donde lo anterior
+        avanza en vivo, y cuando este mensaje empiece de verdad se vuelve a conectar sola (lo pide a
+        /v1/streams/lookup cada pocos segundos). No va al buf: quien lo retome después lo ve entero."""
+        obj = {"choices": [{"finish_reason": "stop", "index": 0, "delta": {}}], "created": self.creado,
+               "id": self.id or "chatcmpl-mac", "model": self.modelo or "", "object": "chat.completion.chunk"}
+        return b"data: " + json.dumps(obj, separators=(",", ":")).encode("ascii") + b"\n\ndata: [DONE]\n\n"
+
     def resumen(self, pedido):
-        return {"conversation_id": pedido, "is_done": self.listo, "total_bytes": len(self.buf),
+        # Mientras espera, «terminado» para la página: así no se conecta a mirar solo el aviso.
+        return {"conversation_id": pedido, "is_done": self.listo or self.esperando(), "total_bytes": len(self.buf),
                 "started_at": int(self.empezo), "completed_at": int(self.termino) if self.termino else None}
 
     # -- el motor
@@ -499,6 +516,9 @@ class Trabajo:
         if a is None:
             return
         self.texto(ESPERA)
+        with self.cond:
+            self.aviso_puesto = True
+            self.cond.notify_all()
         while not a.listo:
             if self.cancelado.is_set():
                 raise Cancelado()
