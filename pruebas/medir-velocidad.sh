@@ -32,6 +32,8 @@ variante() {
     L) echo "-lm mmap+mlock -ub 512  -ctk q8_0 -ctv q8_0" ;;
     M) echo "-lm mmap+mlock -ub 512  -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --spec-draft-n-max 5" ;;
     N) echo "-lm mmap+mlock -ub 512  -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --spec-draft-n-max 6" ;;
+    O) echo "-lm mmap+mlock -ub 2048 -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --spec-draft-n-max 4" ;;
+    P) echo "-lm mmap+mlock -ub 1024 -ctk q8_0 -ctv q8_0 --spec-type draft-mtp --spec-draft-n-max 4" ;;
   esac
 }
 
