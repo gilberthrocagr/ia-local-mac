@@ -634,7 +634,8 @@ def p_iphone():
     """El guardián del iPhone (lib/iphone.sh) prende el motor con la página y la clave corta,
     lo vuelve a prender si se cae, convive con una ventana de ia y se apaga con ia-apagar."""
     limpiar()
-    env = dict(os.environ, IA_REPOSO_SEGUNDOS="20", IA_IPHONE_DESPIERTA="no",
+    # El guardián usa su propio reposo (IA_IPHONE_REPOSO_SEGUNDOS, 2 h): IA_REPOSO_SEGUNDOS no le llega.
+    env = dict(os.environ, IA_IPHONE_REPOSO_SEGUNDOS="20", IA_IPHONE_DESPIERTA="no",
                IA_IPHONE_INTERVALO="3", IA_CONTEXTO="8192")
     g = subprocess.Popen(["/bin/bash", str(RAIZ / "lib" / "iphone.sh")], env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
