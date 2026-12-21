@@ -16,6 +16,7 @@ import re
 import shutil
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -236,6 +237,24 @@ def pedir(puerto, metodo, ruta, cuerpo=None, clave=CLAVE, cab=None):
     return r.status, datos
 
 
+def gguf_de_mentira(ruta):
+    """Un GGUF con solo su tabla de tokens: «a», «ñ», «管» (chino), «，» (coma china) y «<think>» (de control).
+    Para la lista de palabras prohibidas (lib/sin_cjk.py): deben salir la 2 y la 3."""
+    sys.path.insert(0, str(RAIZ / "lib"))
+    import sin_cjk
+    a_letra = {b: c for c, b in sin_cjk.a_bytes_gpt2().items()}
+    tokens = [("".join(a_letra[b] for b in t.encode())).encode() for t in ("a", "ñ", "管", "，")] + [b"<think>"]
+    tipos = [1, 1, 1, 1, 3]
+
+    def cad(b):
+        return struct.pack("<Q", len(b)) + b
+    kv = [(b"general.architecture", 8, cad(b"falso")), (b"tokenizer.ggml.model", 8, cad(b"gpt2")),
+          (b"tokenizer.ggml.tokens", 9, struct.pack("<IQ", 8, len(tokens)) + b"".join(cad(t) for t in tokens)),
+          (b"tokenizer.ggml.token_type", 9, struct.pack("<IQ", 5, len(tipos)) + struct.pack("<%di" % len(tipos), *tipos))]
+    with open(ruta, "wb") as f:
+        f.write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv)) + b"".join(cad(k) + struct.pack("<I", t) + v for k, t, v in kv))
+
+
 def probar_pagina_fija():
     """La página fija (pagina/b12292): se sirve del disco con cualquier motor, con TODOS los arreglos puestos
     en su código de verdad (no en uno de mentira)."""
@@ -252,8 +271,9 @@ def probar_pagina_fija():
     motor = ThreadingHTTPServer(("127.0.0.1", pm), Motor)
     motor.daemon_threads = True
     threading.Thread(target=motor.serve_forever, daemon=True).start()
+    gguf_de_mentira(os.path.join(tmp, "modelo.gguf"))
     env = dict(os.environ, IA_RAIZ=str(RAIZ), IA_ESTADO=estado, IA_PUERTO=str(pm), IA_PUERTO_PAGINA=str(pp),
-               IA_IMAGENES="no", IA_PAGINA_FIJA=str(fija))
+               IA_IMAGENES="no", IA_PAGINA_FIJA=str(fija), IA_SIN_CJK_MODELO=os.path.join(tmp, "modelo.gguf"))
     ruta_log = os.path.join(tmp, "pagina.log")
     log = open(ruta_log, "w")
     pagina = subprocess.Popen([sys.executable, "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
@@ -331,6 +351,14 @@ def probar_pagina_fija():
         despues = json.loads(pedir(pp, "GET", "/ia-chats/estado")[1]).get("respondiendo")
         prueba("estado: mientras contesta, lo cuenta (para no cortarla al cambiar de modelo)",
                durante == 1 and despues == 0, "%s y %s" % (durante, despues))
+        prueba("sin chino: al motor le llegan prohibidas las palabras con letras chinas (y nada más)",
+               PEDIDOS[-1].get("logit_bias") == [[2, False], [3, False]], str(PEDIDOS[-1].get("logit_bias")))
+        pedir(pp, "POST", "/v1/chat/completions", {"messages": [{"role": "user", "content": "hola"}], "logit_bias": {"0": 5}})
+        prueba("sin chino: si el pedido trae su propia lista, manda la suya", PEDIDOS[-1].get("logit_bias") == {"0": 5},
+               str(PEDIDOS[-1].get("logit_bias")))
+        guardada = json.load(open(os.path.join(estado, "sin-cjk.json")))
+        prueba("sin chino: la lista queda guardada (no se lee el modelo cada vez)",
+               guardada.get("ids") == [2, 3] and "prohíben 2 palabras" in open(ruta_log).read(), str(guardada)[:120])
     finally:
         pagina.terminate()
         try:
@@ -368,7 +396,9 @@ def main():
                IA_CHATS_ESPERA="3", IA_AVANCE_SEGUNDOS="0.3", IA_IMAGENES="si", IA_IMAGENES_SD=sd,
                IA_IMAGENES_MODELO=os.path.join(tmp, "modelo"), IA_IMAGENES_TEXTO=os.path.join(tmp, "texto"),
                IA_IMAGENES_VAE=os.path.join(tmp, "vae"), IA_IMAGENES_LOG=os.path.join(tmp, "imagenes.log"),
-               IA_PAGINA_FIJA="")   # estas pruebas usan la página del motor de mentira; la fija va aparte
+               IA_PAGINA_FIJA="",   # estas pruebas usan la página del motor de mentira; la fija va aparte
+               IA_SIN_CJK_MODELO=os.path.join(tmp, "modelo.gguf"))
+    gguf_de_mentira(os.path.join(tmp, "modelo.gguf"))
     log = open(os.path.join(tmp, "pagina.log"), "w")
     pagina = subprocess.Popen([sys.executable, "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
     try:
@@ -525,6 +555,9 @@ def main():
         roles = [m["role"] for m in PEDIDOS[-1]["messages"]]
         prueba("trabajo: al motor le llega la orden de verdad con su resultado", roles == ["user", "assistant", "tool"]
                and PEDIDOS[-1]["messages"][1]["tool_calls"][0]["function"]["arguments"] == '{"command": "echo hola"}', str(roles))
+        prueba("trabajo: cada turno le prohíbe al motor las palabras con letras chinas",
+               PEDIDOS[-1].get("logit_bias") == [[2, False], [3, False]] and PEDIDOS[-2].get("logit_bias") == [[2, False], [3, False]],
+               str(PEDIDOS[-1].get("logit_bias")))
         st, r = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t1::falso", "otro"]})
         lista = json.loads(r)
         prueba("trabajo: la página sabe que ese chat terminó", st == 200 and len(lista) == 1

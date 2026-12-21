@@ -38,6 +38,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import trabajos  # noqa: E402  (lib/trabajos.py, al lado de este archivo)
 import imagenes  # noqa: E402  (lib/imagenes.py: crear imágenes en la Mac)
+import sin_cjk  # noqa: E402  (lib/sin_cjk.py: las palabras con letras chinas que se le prohíben)
 
 RAIZ = os.environ.get("IA_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESTADO = os.environ.get("IA_ESTADO") or os.path.join(RAIZ, "estado")
@@ -58,6 +59,10 @@ COPIAS = 7                          # copias diarias de la base que se guardan
 TRABAJOS_EN_LA_MAC = (os.environ.get("IA_TRABAJOS") or "si") == "si"   # no: la página dirige, como antes
 # Un mensaje que llega mientras la Mac trabaja en ese chat espera a que termine; «no»: lo para, como antes.
 ESPERAR_AL_ANTERIOR = (os.environ.get("IA_TRABAJO_ESPERA") or "si") == "si"
+# El modelo (su primer archivo): de su tabla salen las palabras con letras chinas, japonesas o coreanas,
+# que se le prohíben al motor en cada respuesta (ver lib/sin_cjk.py). Vacío: no se prohíbe nada.
+SIN_CJK_MODELO = os.environ.get("IA_SIN_CJK_MODELO") or ""
+SIN_CJK = None      # [[id, False], ...] cuando esté lista
 
 # Cabeceras que son de cada tramo de la conexión y no se pasan.
 SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
@@ -942,6 +947,9 @@ class Manejador(BaseHTTPRequestHandler):
             if isinstance(pedido, dict):
                 k = desplegar(pedido, self.headers.get("Authorization"),
                               trabajos.conversacion(self.headers.get("X-Conversation-Id")))
+                if SIN_CJK and "logit_bias" not in pedido:   # si trae la suya, manda la suya
+                    pedido["logit_bias"] = SIN_CJK
+                    k = True
                 if k:
                     cuerpo = json.dumps(pedido, ensure_ascii=True, separators=(",", ":")).encode("ascii")
                 if TRABAJOS_EN_LA_MAC and trabajos.es_trabajo(self.headers, pedido):
@@ -1278,6 +1286,20 @@ def copias_cada_hora():
         time.sleep(3600)
 
 
+def cargar_sin_cjk():
+    """La lista de palabras prohibidas (la primera vez se saca del modelo: ~1 s; luego, de estado/)."""
+    global SIN_CJK
+    if not SIN_CJK_MODELO:
+        return
+    try:
+        ids = sin_cjk.prohibidas(SIN_CJK_MODELO, os.path.join(ESTADO, "sin-cjk.json"))
+    except Exception as e:     # sin lista la IA funciona igual, solo que puede colar alguna palabra en chino
+        log("no pude sacar del modelo las palabras con letras chinas: %r" % e)
+        return
+    SIN_CJK = [[i, False] for i in ids]
+    log("al motor se le prohíben %d palabras con letras chinas, japonesas o coreanas" % len(ids))
+
+
 def main():
     global BASE, PAGINA
     BASE = Base(CARPETA_CHATS)
@@ -1292,6 +1314,7 @@ def main():
     threading.Thread(target=copias_cada_hora, daemon=True).start()
     threading.Thread(target=limpiar_trabajos, daemon=True).start()
     threading.Thread(target=avances_de_trabajos, daemon=True).start()
+    threading.Thread(target=cargar_sin_cjk, daemon=True).start()
     r = BASE.resumen()
     log("escucha en %s:%d -> motor %d; chats en %s (%d conversaciones)" % (
         HOST, PUERTO, PUERTO_MOTOR, BASE.ruta, r["conversaciones"]))

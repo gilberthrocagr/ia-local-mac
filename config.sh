@@ -65,6 +65,11 @@ IA_UBATCH="${IA_UBATCH:-512}"           # tamaño de lote al leer textos largos
 IA_CACHE_K="${IA_CACHE_K:-q8_0}"
 IA_CACHE_V="${IA_CACHE_V:-q8_0}"
 
+# Qwen4 a veces cuela una palabra en chino en una respuesta larga en español (3 de 10 con más de 35 mil
+# tokens de conversación). «si»: la página le prohíbe al motor las ~66 mil palabras con letras chinas,
+# japonesas o coreanas en cada respuesta del iPhone y de los trabajos (ver lib/sin_cjk.py).
+IA_SIN_CJK="${IA_SIN_CJK:-si}"
+
 # Si nadie le pide nada en este tiempo, el motor suelta el modelo de la RAM y lo vuelve a
 # cargar solo con el siguiente pedido.
 IA_REPOSO_SEGUNDOS="${IA_REPOSO_SEGUNDOS:-900}"
