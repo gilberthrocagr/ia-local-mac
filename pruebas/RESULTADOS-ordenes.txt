@@ -120,3 +120,31 @@ PASA  git-sin-commits-ni-gitignore: arreglado: True; commits: 1 (no hizo ninguno
 PASA  modo-iphone: lista True; clave corta 200; página 200; todas las herramientas True, lee True, escribe True; ia-estado lo dice True; se cae y vuelve True; suelta la RAM True; despierta y contesta True; ia comparte el motor True y al salir sigue para el iPhone True; ia-apagar apaga todo True [75 s]
 4 de 4 pruebas pasan (2026-12-15 14:43)
 
+PASA  estado-apagada: IA local: APAGADA (no ocupa RAM) [1 s]
+PASA  mensaje-y-apagado: código 0, 22 s, RAM máxima del motor 40.5 GB, apagado al salir: True [23 s]
+PASA  estado-prendida: IA local: PRENDIDA y lista | Modelo: Qwen4-35B-A3B | Memoria que ocupa: 39.8 GB | /exit apaga: True [15 s]
+PASA  salir-con-exit: RAM con la IA abierta 39.8 GB; tras /exit motor apagado: True [14 s]
+PASA  salir-con-ctrl-c: dos Ctrl+C seguidos: Aider terminó (True), motor apagado: True [17 s]
+PASA  cerrar-la-ventana: ventana cerrada de golpe: motor apagado en 0 s: True [18 s]
+PASA  cerrar-mientras-piensa: cerrada en mitad de una respuesta: motor apagado: True [27 s]
+PASA  dos-ventanas: la 2.ª usa el mismo motor: True; al cerrar la 1.ª sigue: True; al cerrar la 2.ª se apaga: True [19 s]
+PASA  profundo-y-normal-a-la-vez: ia e ia-profundo comparten un solo motor: True; apagado al final: True [14 s]
+PASA  matar-ia-de-golpe: kill -9 a ia: el vigía apagó el motor en 12 s: True [20 s]
+PASA  ia-apagar: IA apagada: la RAM quedó libre. | luego /exit sin errores: True [15 s]
+PASA  puerto-ocupado: El puerto 18080 lo está usando otro programa: /opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python (pid 36970). [3 s]
+PASA  modelo-a-medio-bajar: El modelo está a medio bajar (1048576 de 10948032 bytes). Ejecuta: /private/var/folders/f1/c8_r8ypd57s1jkjfx3113srm0000gn/T/ia-pruebas-7qbtlz22/instalacion-falsa/instalar.sh [1 s]
+PASA  seguridad: sin clave 401, clave falsa 401, con clave 200, página de chat 200, /slots 501, CORS para otra web 'ninguno', solo 127.0.0.1: True [12 s]
+PASA  reposo-suelta-la-ram: despierta 40.5 GB, tras 20 s sin uso 0.5 GB (EN REPOSO), al pedirle algo vuelve (40.5 GB) y contesta: True [67 s]
+PASA  carpeta-con-espacios-y-acentos: código 0; saludo.py cambiado: True [22 s]
+PASA  git-sin-commits-ni-gitignore: arreglado: True; commits: 1 (no hizo ninguno); .gitignore intacto: True; git status: M calc.py [24 s]
+PASA  git-interactivo: con mapa del proyecto: True; arreglado: True; commits: 1; git status: M precio.py; /exit apaga: True [31 s]
+PASA  un-ctrl-c-corta-la-respuesta-y-sigue: tras un Ctrl+C: motor sigue True, Aider sigue True, contesta la siguiente pregunta True; al salir se apaga True [39 s]
+PASA  cerrar-la-ventana-con-zsh: motor apagado 7 s después de cerrar la ventana (lo apagó ia al salir) [19 s]
+PASA  ctrl-c-mientras-carga: Ctrl+C mientras cargaba: ia terminó (130), motor apagado True [2 s]
+PASA  segunda-ventana-con-la-ia-en-reposo: en reposo: True; la 2.ª ventana abrió en 1 s y contestó: True; apagado al final True [58 s]
+PASA  proyecto-con-su-propio-env: con un .env que trae otra clave y otra dirección: código 0, contestó True [22 s]
+PASA  otro-puerto-con-la-ia-ya-prendida: usa el motor ya prendido aunque se pida otro puerto: True [23 s]
+FALLA modo-iphone: lista True; clave corta 200; página 200; todas las herramientas True, lee True, escribe True; ia-estado lo dice True; se cae y vuelve True; suelta la RAM False; despierta y contesta True; ia comparte el motor True y al salir sigue para el iPhone True; ia-apagar apaga todo True [179 s]
+
+24 de 25 pruebas pasan (2026-12-21 05:51)
+
