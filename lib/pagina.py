@@ -64,6 +64,36 @@ SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization"
          "trailer", "trailers", "transfer-encoding", "upgrade", "proxy-connection"}
 
 
+def anfitrion_propio(host):
+    """¿El pedido llegó por este equipo o por Tailscale (tu red, *.ts.net)? El motor nuevo (b13559) rechaza
+    con 403 un Host que no sea el suyo (lo protege de páginas que se hacen pasar por él, «DNS rebinding»).
+    A lo que llega por aquí se le pone el del motor; lo demás pasa tal cual y el motor lo sigue rechazando."""
+    nombre = (host or "").strip().lower()
+    if nombre.startswith("["):
+        nombre = nombre[1:nombre.find("]")] if "]" in nombre else ""
+    else:
+        nombre = nombre.split(":")[0]
+    return nombre in ("localhost", "127.0.0.1", "::1") or nombre.endswith(".ts.net")
+
+
+def cabeceras_al_motor(cabeceras, cuerpo, puerto):
+    """Las cabeceras del pedido tal como se pasan al motor (sin las de salto, con el Host y el Origin del motor
+    si llegó por este equipo o por Tailscale)."""
+    host = cabeceras.get("Host") or ""
+    propio = anfitrion_propio(host)
+    cab = {}
+    for k, v in cabeceras.items():
+        kl = k.lower()
+        if kl in SALTO or kl == "content-length" or (propio and kl == "host"):
+            continue        # sin Host, http.client pone el del motor
+        if propio and kl == "origin" and v.split("://", 1)[-1].lower() == host.lower():
+            v = "http://%s:%d" % (HOST, puerto)    # la misma página: para el motor, él mismo
+        cab[k] = v
+    if cuerpo is not None:
+        cab["Content-Length"] = str(len(cuerpo))
+    return cab
+
+
 def log(*partes):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), "página:", *partes, flush=True)
 
@@ -916,12 +946,7 @@ class Manejador(BaseHTTPRequestHandler):
                     cuerpo = json.dumps(pedido, ensure_ascii=True, separators=(",", ":")).encode("ascii")
                 if TRABAJOS_EN_LA_MAC and trabajos.es_trabajo(self.headers, pedido):
                     return self.empezar_trabajo(pedido)
-        cab = {}
-        for k, v in self.headers.items():
-            if k.lower() not in SALTO and k.lower() != "content-length":
-                cab[k] = v
-        if cuerpo is not None:
-            cab["Content-Length"] = str(len(cuerpo))
+        cab = cabeceras_al_motor(self.headers, cuerpo, PUERTO_MOTOR)
         motor = http.client.HTTPConnection(HOST, PUERTO_MOTOR)   # sin tiempo límite: leer puede tardar minutos
         vigia = threading.Event()
         if respuesta:

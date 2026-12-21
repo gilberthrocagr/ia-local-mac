@@ -94,6 +94,9 @@ class Motor(BaseHTTPRequestHandler):
             return self.enviar(200, archivos[ruta][0], archivos[ruta][1], gz=True)
         if self.headers.get("Authorization") != "Bearer " + CLAVE:
             return self.enviar(401, b'{"error":"Invalid API Key"}', "application/json")
+        if ruta == "/cabeceras":   # lo que le llega al motor de Host y Origin
+            return self.enviar(200, json.dumps({"host": self.headers.get("Host"), "origin": self.headers.get("Origin")}).encode(),
+                               "application/json")
         if ruta == "/props":     # un contexto chico, para probar que un chat largo no se llena
             return self.enviar(200, json.dumps({"default_generation_settings": {"n_ctx": CONTEXTO}}).encode(),
                                "application/json")
@@ -305,6 +308,16 @@ def probar_pagina_fija():
         prueba("página fija: no sirve nada de fuera de su carpeta", all(b"IA_RAIZ" not in x for x in fuera))
         st, _ = pedir(pp, "GET", "/props")
         prueba("página fija: lo que no es de la página va al motor (/props)", st == 200, str(st))
+        ts = "mi-mac.tail1234.ts.net"
+        _, c1 = pedir(pp, "GET", "/cabeceras", cab={"Host": ts, "Origin": "https://" + ts})
+        _, c2 = pedir(pp, "GET", "/cabeceras", cab={"Host": "malo.example", "Origin": "https://malo.example"})
+        _, c3 = pedir(pp, "GET", "/cabeceras", cab={"Host": ts, "Origin": "https://otra.example"})
+        c1, c2, c3 = json.loads(c1), json.loads(c2), json.loads(c3)
+        prueba("Tailscale: al motor le llega como si fuera él mismo (el motor nuevo rechaza otro Host)",
+               c1 == {"host": "127.0.0.1:%d" % pm, "origin": "http://127.0.0.1:%d" % pm}, str(c1))
+        prueba("Tailscale: otro nombre u otro origen pasan tal cual (el motor los sigue rechazando)",
+               c2 == {"host": "malo.example", "origin": "https://malo.example"} and c3["origin"] == "https://otra.example",
+               "%s %s" % (c2, c3))
         st, e = pedir(pp, "GET", "/ia-chats/estado")
         prueba("estado: dice cuántos trabajos y respuestas hay en marcha",
                st == 200 and json.loads(e).get("trabajos") == 0 and json.loads(e).get("respondiendo") == 0, e[:200].decode())
