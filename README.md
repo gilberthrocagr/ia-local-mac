@@ -8,14 +8,16 @@ desde el iPhone con su página de chat ([Desde el iPhone](#desde-el-iphone)).
 > y una GPU **NVIDIA**? La versión hermana está en
 > [ia-local-all-in-one](https://github.com/gilberthrocagr/ia-local-all-in-one).
 
-- **Modelo:** [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B) (Alibaba, agosto de 2026,
-  licencia Apache 2.0), versión Q8_0 de [bartowski](https://huggingface.co/bartowski/Qwen3.8-27B-GGUF)
-  (29,1 GB). Es el modelo que más razona de los que caben en 64 GB.
-- **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp) oficial para Mac (b12292), en la GPU.
+- **Modelo:** [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Alibaba, diciembre de 2026,
+  licencia Apache 2.0), versión Q8_0 de [ggml-org](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF)
+  (49 GB en disco, unos 40 GB en la RAM). Por cada palabra solo trabaja una parte del modelo (3 mil
+  millones de 35 mil): por eso va de 2 a 4 veces más rápido que el anterior, Qwen3.8-27B.
+- **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp) oficial para Mac (b13559), en la GPU.
 - **Programa:** Aider 0.86.2, en la Terminal.
-- Probado en una MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB) con macOS 27: 24 de 24 pruebas
-  de las órdenes y 5 de 5 tareas de programación a la primera. Todo en
-  [pruebas/RESULTADOS.md](pruebas/RESULTADOS.md).
+- Probado en una MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB) con macOS 27: 5 de 5 tareas de
+  programación a la primera en 10 minutos (con Qwen3.8, 22), sus respuestas largas en español sin
+  repetir palabras (hasta 59 mil tokens de conversación) y las pruebas de las órdenes y de los chats.
+  Todo en [pruebas/RESULTADOS.md](pruebas/RESULTADOS.md).
 
 ## Cómo se usa
 
@@ -34,6 +36,7 @@ cambia tus archivos. Para salir: `/exit`.
 | `ia-estado` | Dice si está prendida, cuánta RAM ocupa y cuántas ventanas la usan. |
 | `ia-apagar` | La apaga a la fuerza si algo se quedó trabado. |
 | `ia-iphone` | Para usarla desde el iPhone: `activar`, `aqui`, `desactivar`, `clave`. Ver abajo. |
+| `ia-modelo` | Cambia de modelo: `ia-modelo qwen4` o `ia-modelo qwen3` (si lo instalaste). Espera a que no esté trabajando. |
 
 Lo que pongas después de `ia` va a Aider. Por ejemplo `ia tarifa.py` abre Aider con ese
 archivo ya añadido. Dentro de Aider: `/add archivo` añade uno, `/run pytest` ejecuta algo y
@@ -75,7 +78,8 @@ Cómo se porta:
   duerme como siempre. Se cambia con `IA_IPHONE_DESPIERTA` en `config.sh`.
 - **La RAM:** al activarla (y al iniciar sesión) carga el modelo; a las 2 horas sin mensajes
   lo suelta (el motor queda en menos de 1 GB) y con tu siguiente mensaje lo recarga en unos
-  segundos (medido: 4), pero tiene que leer otra vez la conversación (con chats largos, minutos).
+  segundos (medido con Qwen4: 14), pero tiene que leer otra vez la conversación (lee unos 490 tokens
+  por segundo: un chat de 40 mil, algo más de un minuto).
   Que la página esté abierta no la mantiene cargada. Se cambia con `IA_IPHONE_REPOSO_SEGUNDOS`.
 - **Comparte el motor con `ia`:** si abres Aider, usa el mismo modelo. Si los dos le piden algo
   a la vez, uno espera al otro.
@@ -154,8 +158,7 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 ### Fotos e imágenes
 
 - **Mira tus fotos.** En el chat, toca **+** y elige una foto o captura: la IA la mira con la parte
-  de vista del modelo (0,93 GB). Medido en un M1 Max: leer el letrero de una foto de 1024×1024 y
-  contestar, 18 s. Cada foto se reduce a lo sumo a 2048 tokens (`IA_VISTA_TOKENS`); sin ese
+  de vista del modelo (0,6 GB). Medido en un M1 Max con Qwen4: describir una foto, unos 6 s. Cada foto se reduce a lo sumo a 2048 tokens (`IA_VISTA_TOKENS`); sin ese
   tope, una foto del iPhone de 12 MP serían unos 12 mil (~2 min).
 - **Crea imágenes.** Pídele «dibújame…», «hazme una imagen de…»: la IA usa la orden
   `generar_imagen` y la imagen sale en la respuesta (🎨 Crea una imagen). La hace esta Mac, sin
@@ -167,15 +170,15 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 - Las imágenes quedan en `estado/imagenes/` con un nombre imposible de adivinar. La página las da
   sin clave (una imagen no puede mandarla), pero solo llega quien entra por tu Tailscale.
 - Lo que pides dibujar no se guarda en el registro (`logs/imagenes.log`), solo cuánto tardó.
-- Mientras dibuja usa unos 11 GB más de RAM, y al terminar los suelta. Si la Mac va justa,
-  las otras apps se vuelven lentas esos 2 minutos.
+- Mientras dibuja usa unos 11 GB más de RAM, y al terminar los suelta. Con Qwen4 prendido quedan
+  unos 3 GB libres (medido): si la Mac va justa, las otras apps se vuelven lentas esos minutos.
 - Licencia de FLUX 3 Image Klein (FLUX Kommunity): uso personal, y comercial gratis si tu empresa
   factura menos de 5 millones de dólares al año.
 - Para quitarlas: `IA_VISTA=no` o `IA_IMAGENES=no` en `config.sh` y `ia-iphone activar`.
 
 ## La RAM
 
-- **Abierta ocupa unos 34 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
+- **Abierta ocupa unos 40 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
 - Se apaga sola al salir de Aider de cualquier forma: `/exit`, Ctrl+C dos veces seguidas, o cerrando la
   ventana de la Terminal. Si tienes dos ventanas con `ia`, las dos usan el mismo modelo (no
   ocupa el doble) y se apaga al cerrar la última.
@@ -195,10 +198,14 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 
 ## Avisos
 
-- **Va lenta comparada con una IA en la nube:** escribe de 14 a 24 tokens por segundo (un token
-  es un trozo de palabra) y lee unos 100 por segundo. Antes de responder piensa. En las pruebas,
-  un arreglo pequeño tardó 1 minuto y medio, uno con muchas reglas 7 y medio, y el problema más
-  difícil con `ia-profundo` unos 8. Cuando termina, la Mac te avisa.
+- **Va más lenta que una IA en la nube:** escribe de 27 a 50 tokens por segundo (un token es un
+  trozo de palabra) y lee unos 490 por segundo. Antes de responder piensa. En las pruebas, un
+  arreglo pequeño tardó 25 s, uno con muchas reglas 2 minutos y el problema más difícil con
+  `ia-profundo` unos 6. Cuando termina, la Mac te avisa.
+- **Palabras en chino:** Qwen4 a veces colaba una palabra en chino en una respuesta larga en español
+  (3 de 10 con más de 35 mil tokens de conversación). La página le castiga las letras chinas,
+  japonesas y coreanas (`IA_SIN_CJK` en `config.sh`): ya no se cuelan (0 de 10), y si le pides
+  chino a propósito lo escribe. En Aider (la Terminal) no va: ahí cargaría 2 s más lento.
 - **Revisa lo que hace.** Estos modelos a veces dicen que comprobaron algo que no comprobaron.
   Pídele que ejecute los tests (`/run pytest`) y míralos tú.
 - Las cifras de calidad del modelo son del fabricante, no independientes.
@@ -210,7 +217,7 @@ git clone https://github.com/gilberthrocagr/ia-local-mac.git ~/proyectos/ia-loca
 ~/proyectos/ia-local-mac/instalar.sh
 ```
 
-Baja el motor y el modelo (~29 GB), la vista y lo de crear imágenes (~12 GB) comprobando sus huellas, instala Aider con
+Baja el motor y el modelo (~52 GB), la vista y lo de crear imágenes (~12 GB) comprobando sus huellas, instala Aider con
 [uv](https://docs.astral.sh/uv/) (`brew install uv` si no lo tienes) y deja las órdenes en
 `~/.local/bin`. Si la descarga se corta, vuelve a ejecutarlo y sigue donde iba.
 
@@ -231,6 +238,6 @@ pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
 
 ## Licencias
 
-Este repositorio: MIT. Lo que instala tiene la suya: llama.cpp (MIT), Qwen3.8-27B (Apache 2.0),
+Este repositorio: MIT. Lo que instala tiene la suya: llama.cpp (MIT), Qwen4-35B-A3B (Apache 2.0),
 Aider (Apache 2.0), stable-diffusion.cpp (MIT), FLUX 3 Image Klein (FLUX Kommunity License),
 Qwen3-VL-4B (Apache 2.0) y el VAE de FLUX.2 (Apache 2.0).

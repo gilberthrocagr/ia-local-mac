@@ -1,5 +1,62 @@
 # Resultados de las pruebas
 
+## Qwen4-35B-A3B (21 de diciembre de 2026)
+
+MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB), macOS 27. llama.cpp b13559, Qwen4-35B-A3B Q8_0
+(ggml-org), Aider 0.86.2. Lo de más abajo (desde «Velocidad») es de Qwen3.8-27B, el anterior.
+
+| Prueba | Qwen4 | Qwen3.8 |
+|---|---|---|
+| Programación ([probar-codigo.sh](probar-codigo.sh)) | **5 de 5 a la primera, 10 min** | 5 de 5, 22 min |
+| t1 · t2 · t3 · t4 · t5 (`ia-profundo`) | 25 s · 2 min 5 s · 33 s · 37 s · 6 min 20 s | 1 min 37 s · 7 min 31 s · 3 min 41 s · 1 min 25 s · 8 min 19 s |
+| Escribe código (tokens por segundo) | 38-39 (MTP 3) | 22-24 (MTP 4) |
+| Lee un texto largo | 492 por segundo (lote 2048) | 100-110 |
+| RAM con el modelo cargado | 41,8 GB | 33-35 GB |
+| Carga (con el modelo en la caché de macOS) | 5 s solo · 14 s con el modo iPhone | 4 s |
+
+**Velocidad** con [medir-velocidad.sh](medir-velocidad.sh) (líneas «qwen4» de [velocidad.jsonl](velocidad.jsonl)):
+
+| Variante | Escribe | Lee |
+|---|---|---|
+| MTP 3, lote 512 | 39,0 | 455 |
+| **MTP 3, lote 2048 (la elegida)** | **38,3** | **492** |
+| MTP 4, lote 512 (la de Qwen3) | 35,2 | 450 |
+| MTP 4, lote 1024 · 2048 | 36,2 · 35,2 | 491 · 492 |
+| MTP 5 · MTP 6 | 33,2 · 28,7 | 455 · 455 |
+
+Al MoE le conviene adelantar menos palabras: acierta unas 150 de cada 290 con MTP 3 y apenas
+167 de 491 con MTP 6.
+
+**Español** (6 preguntas: de código, de explicar, de redactar y de contar, con los cuatro niveles
+de pensar): todo en español, también lo que piensa. Ni una palabra en inglés ni en chino.
+
+**Sesión larga** (como un trabajo de la Mac: lee 9 archivos del proyecto uno tras otro y comenta cada
+uno, hasta 59 mil tokens): ninguna palabra repetida ni frases en bucle (el fallo que tuvieron
+otras versiones por encima de 40 mil). Pero en 3 de las 10 respuestas coló una palabra en chino
+(«管线» por «pipeline»), siempre con más de 35 mil tokens. Arreglo: la página le castiga al motor
+las 66.541 palabras del modelo con letras chinas, japonesas o coreanas ([lib/sin_cjk.py](../lib/sin_cjk.py)).
+Repetida con el castigo: **0 de 10**. El castigo es de -5 y no total: prohibidas del todo, si se
+le pide chino a propósito se traba dando vueltas; con -5 lo escribe (con -10 ya se traba).
+Añadirlas a cada pedido tarda 13 ms y no cambia la velocidad (44-46 tokens por segundo con y sin).
+
+**Fotos**: describió bien una imagen de prueba (un cuadrado rojo y un círculo azul) en 5,7 s.
+**Crear imágenes**: dibujó un gato en 42 s (512×512) y luego lo describió bien. Con Qwen4 y el
+dibujante a la vez quedaron 3 GB libres.
+
+**Niveles de pensar**: los 8 pedidos que pueden llegar de la página o de Aider (apagado, bajo, alto,
+extra alto, el «Medio» de la página, sin nivel, el de Aider y el `none` viejo) contestan bien.
+Qwen4 no tiene «Medio»: la página manda un presupuesto de tokens en su lugar.
+
+**iPhone por Tailscale**: el motor b13559 rechaza (403) un nombre de equipo que no sea el suyo,
+para frenar el «DNS rebinding». La página le pasa lo que llega por `*.ts.net` como si viniera del
+mismo equipo; lo demás sigue rechazado. Probado con la clave del iPhone: página, `/props`, chat,
+herramientas y búsqueda de respuestas en curso.
+
+**Cargar el modelo**: su tabla de 11,5 GB (`per_layer_token_embd`) se lee del disco a demanda.
+`instalar.sh` la pone al final de la parte 2 con [lib/ple_al_final.py](../lib/ple_al_final.py) para
+que no quede fija en la RAM. El lector de GGUF exige que la lista de la cabecera vaya en el mismo
+orden que los datos: la primera versión solo movió los datos y el motor no cargaba.
+
 MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB), macOS 27.0.1, 11 de noviembre de 2026.
 llama.cpp b12292, Qwen3.8-27B Q8_0 (bartowski), Aider 0.86.2.
 

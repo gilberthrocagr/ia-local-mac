@@ -3,9 +3,9 @@
 # Sirve para instalar desde cero y para reparar: lo que ya está bien no lo vuelve a bajar.
 #
 #   1. Motor: llama.cpp oficial para macOS arm64 (con su huella comprobada)
-#   2. Modelo, con su huella comprobada: el que diga ia-modelo (estado/modelo), o el de delante:
-#        IA_MODELO_ELEGIDO=qwen4 ./instalar.sh   Qwen4-35B-A3B Q8_0 de ggml-org (3 partes, 49 GB + 2,6 GB)
-#        IA_MODELO_ELEGIDO=qwen3 ./instalar.sh   Qwen3.8-27B Q8_0 de bartowski (29,1 GB)
+#   2. Modelo, con su huella comprobada: el que diga ia-modelo (estado/modelo); si no, Qwen4:
+#        ./instalar.sh                           Qwen4-35B-A3B Q8_0 de ggml-org (3 partes, 49 GB + 2,6 GB)
+#        IA_MODELO_ELEGIDO=qwen3 ./instalar.sh   el anterior, Qwen3.8-27B Q8_0 de bartowski (29,1 GB)
 #   3. Vista (fotos) y crear imágenes
 #   4. Aider 0.86.2 con uv
 #   5. La clave del motor y las órdenes ia, ia-profundo, ia-apagar, ia-estado, ia-iphone, ia-modelo en ~/.local/bin

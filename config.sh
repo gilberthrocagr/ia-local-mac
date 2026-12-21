@@ -6,12 +6,25 @@
 
 IA_RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-# ---------- Qué modelo usa (lo cambia «ia-modelo qwen3|qwen4»; queda en estado/modelo) ----------
+# ---------- Qué modelo usa (lo cambia «ia-modelo qwen3|qwen4»; queda en estado/modelo; si no, Qwen4) ----------
 # Los dos no caben juntos en la RAM: nunca se prenden a la vez (ia-modelo apaga uno antes de prender
 # el otro). La página del iPhone, los chats, los trabajos, las fotos y las imágenes son los mismos.
 IA_MODELO_ELEGIDO="${IA_MODELO_ELEGIDO:-$(cat "$IA_RAIZ/estado/modelo" 2>/dev/null)}"
 case "$IA_MODELO_ELEGIDO" in
-  qwen4)
+  qwen3)   # el anterior (Qwen3.8-27B): solo si se instala a propósito
+    IA_MOTOR="$IA_RAIZ/motor/llama-b12292/llama-server"   # llama.cpp oficial (b12292)
+    IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
+    IA_MODELO_ARCHIVOS="$IA_MODELO"
+    IA_ALIAS="qwen3.8"
+    IA_MTP_MODELO=""                                    # sus capas MTP vienen dentro del modelo
+    IA_MODELO_VISTA="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
+    IA_AIDER_NOMBRE="qwen3.8"
+    IA_RAM_DEL_MODELO=36
+    IA_MTP_N_DEL_MODELO=4       # medido: ver «Velocidad» más abajo
+    IA_UBATCH_DEL_MODELO=512
+    ;;
+  *)   # Qwen4: el de siempre desde el 21-dic-2026
+    IA_MODELO_ELEGIDO="qwen4"
     # Qwen4-35B-A3B Q8_0 de ggml-org (MoE: 3B activos por palabra; ~4 veces más rápido que el 27B).
     # Tres partes (49 GB en disco), pero su tabla de 11,5 GB (per_layer_token_embd) se lee del disco
     # a demanda: en la RAM ocupa ~38 GB. instalar.sh la pone al final de la parte 2: si no, al fijar el
@@ -24,17 +37,8 @@ case "$IA_MODELO_ELEGIDO" in
     IA_MODELO_VISTA="$IA_RAIZ/modelos/qwen4/mmproj-Qwen4-35B-A3B-Q8_0.gguf"
     IA_AIDER_NOMBRE="qwen4"
     IA_RAM_DEL_MODELO=44
-    ;;
-  *)
-    IA_MODELO_ELEGIDO="qwen3"
-    IA_MOTOR="$IA_RAIZ/motor/llama-b12292/llama-server"   # llama.cpp oficial (b12292)
-    IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
-    IA_MODELO_ARCHIVOS="$IA_MODELO"
-    IA_ALIAS="qwen3.8"
-    IA_MTP_MODELO=""                                    # sus capas MTP vienen dentro del modelo
-    IA_MODELO_VISTA="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
-    IA_AIDER_NOMBRE="qwen3.8"
-    IA_RAM_DEL_MODELO=36
+    IA_MTP_N_DEL_MODELO=3       # medido el 21-dic: ver «Velocidad» más abajo
+    IA_UBATCH_DEL_MODELO=2048
     ;;
 esac
 # Los ajustes de Aider de cada modelo (cada uno acepta niveles de pensar distintos).
@@ -57,11 +61,13 @@ IA_LOGS="$IA_RAIZ/logs"
 IA_CLAVE="$IA_ESTADO/clave"
 
 # Velocidad (medido con el modelo fijado en la RAM, tokens por segundo al escribir código):
-#   sin MTP 10,4 · MTP 3: 20-23 · MTP 4: 22-24 · MTP 5: 23,4 · MTP 6: 22,3
-#   Leer un texto largo (12.000 tokens): 100-110 por segundo; lote 2048 no lo mejora.
+#   Qwen3.8: sin MTP 10,4 · MTP 3: 20-23 · MTP 4: 22-24 · MTP 5: 23,4 · MTP 6: 22,3
+#            leer un texto largo (12.000 tokens): 100-110 por segundo; lote 2048 no lo mejora.
+#   Qwen4:   MTP 3: 38-39 · MTP 4: 35-36 · MTP 5: 33,2 · MTP 6: 28,7
+#            leer: lote 512: 450-455 por segundo · lote 1024 o 2048: 491-492 (la misma RAM).
 IA_MTP="${IA_MTP:-si}"                  # adelanta palabras con las capas MTP del modelo
-IA_MTP_N="${IA_MTP_N:-4}"               # cuántas adelanta
-IA_UBATCH="${IA_UBATCH:-512}"           # tamaño de lote al leer textos largos
+IA_MTP_N="${IA_MTP_N:-$IA_MTP_N_DEL_MODELO}"      # cuántas adelanta
+IA_UBATCH="${IA_UBATCH:-$IA_UBATCH_DEL_MODELO}"   # tamaño de lote al leer textos largos
 IA_CACHE_K="${IA_CACHE_K:-q8_0}"
 IA_CACHE_V="${IA_CACHE_V:-q8_0}"
 
