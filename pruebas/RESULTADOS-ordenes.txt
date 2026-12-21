@@ -148,3 +148,6 @@ FALLA modo-iphone: lista True; clave corta 200; página 200; todas las herramien
 
 24 de 25 pruebas pasan (2026-12-21 05:51)
 
+PASA  modo-iphone: lista True; clave corta 200; página 200; todas las herramientas True, lee True, escribe True; ia-estado lo dice True; se cae y vuelve True; suelta la RAM True; despierta y contesta True; ia comparte el motor True y al salir sigue para el iPhone True; ia-apagar apaga todo True [87 s]
+1 de 1 pruebas pasan (2026-12-21 05:59)
+
