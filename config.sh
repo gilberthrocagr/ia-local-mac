@@ -22,6 +22,7 @@ case "$IA_MODELO_ELEGIDO" in
     IA_RAM_DEL_MODELO=36
     IA_MTP_N_DEL_MODELO=4       # medido: ver «Velocidad» más abajo
     IA_UBATCH_DEL_MODELO=512
+    IA_CONTEXTO_DEL_MODELO=131072
     ;;
   *)   # Qwen4: el de siempre desde el 21-dic-2026
     IA_MODELO_ELEGIDO="qwen4"
@@ -39,6 +40,9 @@ case "$IA_MODELO_ELEGIDO" in
     IA_RAM_DEL_MODELO=44
     IA_MTP_N_DEL_MODELO=3       # medido el 21-dic: ver «Velocidad» más abajo
     IA_UBATCH_DEL_MODELO=2048
+    # Lo que lee de una vez. El modelo aguanta 1.048.576, pero eso son unos 12 GB más de RAM: no cabe.
+    # 262.144 = unos 1,7 GB más que 131.072 (calculado: 10 de sus 40 capas guardan cada token).
+    IA_CONTEXTO_DEL_MODELO=262144
     ;;
 esac
 # Los ajustes de Aider de cada modelo (cada uno acepta niveles de pensar distintos).
@@ -50,7 +54,7 @@ IA_PAGINA_FIJA="${IA_PAGINA_FIJA-$IA_RAIZ/pagina/b12292}"
 
 IA_HOST="127.0.0.1"                                 # solo este equipo
 IA_PUERTO="${IA_PUERTO:-18080}"
-IA_CONTEXTO="${IA_CONTEXTO:-131072}"                # tokens que puede tener a la vista
+IA_CONTEXTO="${IA_CONTEXTO:-$IA_CONTEXTO_DEL_MODELO}"   # tokens que puede tener a la vista
 
 # El Aider que instala instalar.sh con uv (lleva la scipy que funciona en macOS 27). Otro Aider
 # que haya en el PATH (brew, pipx) se cae en las carpetas con git, así que se usa siempre este.

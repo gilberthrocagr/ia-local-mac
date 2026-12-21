@@ -182,6 +182,9 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 ## La RAM
 
 - **Abierta ocupa unos 40 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
+- Lee de una vez hasta **262 mil tokens** (`IA_CONTEXTO` en `config.sh`). El modelo aguanta un
+  millón, pero serían unos 12 GB más de RAM. Por respuesta no hay tope: ni en lo que escribe ni
+  en lo que piensa.
 - Se apaga sola al salir de Aider de cualquier forma: `/exit`, Ctrl+C dos veces seguidas, o cerrando la
   ventana de la Terminal. Si tienes dos ventanas con `ia`, las dos usan el mismo modelo (no
   ocupa el doble) y se apaga al cerrar la última.
