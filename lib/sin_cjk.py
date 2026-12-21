@@ -1,9 +1,10 @@
-"""Las «palabras» (tokens) del modelo con letras chinas, japonesas o coreanas, para prohibírselas.
+"""Las «palabras» (tokens) del modelo con letras chinas, japonesas o coreanas, para castigárselas.
 
 Qwen4 a veces mete una palabra en chino en medio de una respuesta en español (medido el 21-dic-2026:
 3 de 10 respuestas con más de 35 mil tokens de conversación, por ejemplo «管线» en vez de «pipeline»).
-La página se las prohíbe al motor en cada pedido (logit_bias con false = nunca). Son unas 66 mil: no
-caben en la orden del motor (--logit-bias va de una en una y la orden tiene un tope de 1 MB).
+La página se las castiga al motor en cada pedido (logit_bias, -5 por defecto: ver IA_SIN_CJK_CASTIGO en
+config.sh). Prohibirlas del todo lo traba cuando le pides chino a propósito. Son unas 66 mil: no caben
+en la orden del motor (--logit-bias va de una en una y la orden tiene un tope de 1 MB).
 
 Se sacan de la propia tabla de tokens del modelo (en la cabecera de su primer archivo GGUF) y se guardan
 en estado/ para no leerla cada vez. Funciona con Python 3.9 (el de la Mac) y sin nada instalado.

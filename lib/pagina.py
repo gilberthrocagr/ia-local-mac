@@ -62,7 +62,10 @@ ESPERAR_AL_ANTERIOR = (os.environ.get("IA_TRABAJO_ESPERA") or "si") == "si"
 # El modelo (su primer archivo): de su tabla salen las palabras con letras chinas, japonesas o coreanas,
 # que se le prohíben al motor en cada respuesta (ver lib/sin_cjk.py). Vacío: no se prohíbe nada.
 SIN_CJK_MODELO = os.environ.get("IA_SIN_CJK_MODELO") or ""
-SIN_CJK = None      # [[id, False], ...] cuando esté lista
+# Cuánto se les resta (en logits). -5: el chino que se cuela deja de salir y, si le pides chino a propósito,
+# lo escribe. Prohibirlas del todo (-inf) lo deja dando vueltas cuando el chino es lo único que encaja.
+SIN_CJK_CASTIGO = float(os.environ.get("IA_SIN_CJK_CASTIGO") or -5)
+SIN_CJK = None      # [[id, castigo], ...] cuando esté lista
 
 # Cabeceras que son de cada tramo de la conexión y no se pasan.
 SALTO = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
@@ -1287,7 +1290,7 @@ def copias_cada_hora():
 
 
 def cargar_sin_cjk():
-    """La lista de palabras prohibidas (la primera vez se saca del modelo: ~1 s; luego, de estado/)."""
+    """La lista de palabras castigadas (la primera vez se saca del modelo: ~1 s; luego, de estado/)."""
     global SIN_CJK
     if not SIN_CJK_MODELO:
         return
@@ -1296,8 +1299,9 @@ def cargar_sin_cjk():
     except Exception as e:     # sin lista la IA funciona igual, solo que puede colar alguna palabra en chino
         log("no pude sacar del modelo las palabras con letras chinas: %r" % e)
         return
-    SIN_CJK = [[i, False] for i in ids]
-    log("al motor se le prohíben %d palabras con letras chinas, japonesas o coreanas" % len(ids))
+    castigo = False if SIN_CJK_CASTIGO == float("-inf") else SIN_CJK_CASTIGO    # false = nunca (JSON no tiene -inf)
+    SIN_CJK = [[i, castigo] for i in ids]
+    log("al motor se le castigan (%s) %d palabras con letras chinas, japonesas o coreanas" % (castigo, len(ids)))
 
 
 def main():

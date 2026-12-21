@@ -66,9 +66,11 @@ IA_CACHE_K="${IA_CACHE_K:-q8_0}"
 IA_CACHE_V="${IA_CACHE_V:-q8_0}"
 
 # Qwen4 a veces cuela una palabra en chino en una respuesta larga en español (3 de 10 con más de 35 mil
-# tokens de conversación). «si»: la página le prohíbe al motor las ~66 mil palabras con letras chinas,
+# tokens de conversación). «si»: la página le castiga al motor las ~66 mil palabras con letras chinas,
 # japonesas o coreanas en cada respuesta del iPhone y de los trabajos (ver lib/sin_cjk.py).
+# Castigo -5: ya no se cuela y, si le pides chino, lo escribe; con -10 o más (o -inf) se traba al pedírselo.
 IA_SIN_CJK="${IA_SIN_CJK:-si}"
+IA_SIN_CJK_CASTIGO="${IA_SIN_CJK_CASTIGO:--5}"
 
 # Si nadie le pide nada en este tiempo, el motor suelta el modelo de la RAM y lo vuelve a
 # cargar solo con el siguiente pedido.

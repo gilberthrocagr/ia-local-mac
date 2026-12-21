@@ -351,14 +351,14 @@ def probar_pagina_fija():
         despues = json.loads(pedir(pp, "GET", "/ia-chats/estado")[1]).get("respondiendo")
         prueba("estado: mientras contesta, lo cuenta (para no cortarla al cambiar de modelo)",
                durante == 1 and despues == 0, "%s y %s" % (durante, despues))
-        prueba("sin chino: al motor le llegan prohibidas las palabras con letras chinas (y nada más)",
-               PEDIDOS[-1].get("logit_bias") == [[2, False], [3, False]], str(PEDIDOS[-1].get("logit_bias")))
+        prueba("sin chino: al motor le llegan castigadas (-5) las palabras con letras chinas (y nada más)",
+               PEDIDOS[-1].get("logit_bias") == [[2, -5.0], [3, -5.0]], str(PEDIDOS[-1].get("logit_bias")))
         pedir(pp, "POST", "/v1/chat/completions", {"messages": [{"role": "user", "content": "hola"}], "logit_bias": {"0": 5}})
         prueba("sin chino: si el pedido trae su propia lista, manda la suya", PEDIDOS[-1].get("logit_bias") == {"0": 5},
                str(PEDIDOS[-1].get("logit_bias")))
         guardada = json.load(open(os.path.join(estado, "sin-cjk.json")))
         prueba("sin chino: la lista queda guardada (no se lee el modelo cada vez)",
-               guardada.get("ids") == [2, 3] and "prohíben 2 palabras" in open(ruta_log).read(), str(guardada)[:120])
+               guardada.get("ids") == [2, 3] and "castigan (-5.0) 2 palabras" in open(ruta_log).read(), str(guardada)[:120])
     finally:
         pagina.terminate()
         try:
@@ -555,8 +555,8 @@ def main():
         roles = [m["role"] for m in PEDIDOS[-1]["messages"]]
         prueba("trabajo: al motor le llega la orden de verdad con su resultado", roles == ["user", "assistant", "tool"]
                and PEDIDOS[-1]["messages"][1]["tool_calls"][0]["function"]["arguments"] == '{"command": "echo hola"}', str(roles))
-        prueba("trabajo: cada turno le prohíbe al motor las palabras con letras chinas",
-               PEDIDOS[-1].get("logit_bias") == [[2, False], [3, False]] and PEDIDOS[-2].get("logit_bias") == [[2, False], [3, False]],
+        prueba("trabajo: cada turno le castiga al motor las palabras con letras chinas",
+               PEDIDOS[-1].get("logit_bias") == [[2, -5.0], [3, -5.0]] and PEDIDOS[-2].get("logit_bias") == [[2, -5.0], [3, -5.0]],
                str(PEDIDOS[-1].get("logit_bias")))
         st, r = pedir(pp, "POST", "/v1/streams/lookup", {"conversation_ids": ["chat-t1::falso", "otro"]})
         lista = json.loads(r)
