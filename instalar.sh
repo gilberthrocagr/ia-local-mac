@@ -91,12 +91,11 @@ echo "$QWEN4_ARCHIVOS" | while read -r SHA BYTES NOMBRE; do
 done
 # Su tabla grande (11,5 GB, se lee del disco a demanda) al final de la parte 2: si no, al fijar el
 # modelo en la RAM quedaría fija también (49 GB en vez de 38). Mismo modelo; se comprueba trozo por trozo.
+# Si ya está hecho no hace nada (lo comprueba como el motor); si no, necesita 43 GB libres un rato (~2 min).
 P2="${IA_MODELO%-00001-of-00003.gguf}-00002-of-00003.gguf"
-if [ ! -f "$P2.ple-al-final" ]; then
-  echo "  moviendo su tabla grande al final de la parte 2 (necesita 43 GB libres un rato; ~10 min)..."
-  /usr/bin/python3 -I "$RAIZ/lib/ple_al_final.py" "$P2"
-  stat -f %z "$P2" | awk -v s="$(awk '{print $1}' "$P2.sha256-esperado")" '{print s, $1}' > "$P2.sha256-esperado"
-fi
+echo "  su tabla grande, al final de la parte 2..."
+/usr/bin/python3 -I "$RAIZ/lib/ple_al_final.py" "$P2"
+stat -f %z "$P2" | awk -v s="$(awk '{print $1}' "$P2.sha256-esperado")" '{print s, $1}' > "$P2.sha256-esperado"
 else
 paso "2/5 Modelo Qwen3.8-27B Q8_0 (29,1 GB)"
 echo "$MODELO_SHA256 $MODELO_BYTES" > "$IA_MODELO.sha256-esperado"
