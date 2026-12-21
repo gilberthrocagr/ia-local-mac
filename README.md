@@ -218,7 +218,7 @@ Baja el motor y el modelo (~29 GB), la vista y lo de crear imágenes (~12 GB) co
 
 Están en [config.sh](config.sh), con lo medido al lado. Cualquiera se puede cambiar para una
 sola vez poniéndolo delante de la orden, por ejemplo `IA_REPOSO_SEGUNDOS=60 ia`. Los de Aider
-(cuánto piensa cada orden, el muestreo de la ficha oficial) están en [aider/ajustes.yml](aider/ajustes.yml).
+(cuánto piensa cada orden, el muestreo de la ficha oficial) están en [aider/ajustes-qwen4.yml](aider/ajustes-qwen4.yml) (Qwen4) y [aider/ajustes-qwen3.yml](aider/ajustes-qwen3.yml) (Qwen3).
 
 ## Pruebas
 

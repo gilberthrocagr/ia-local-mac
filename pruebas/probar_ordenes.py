@@ -28,7 +28,11 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 BIN = RAIZ / "bin"
-MOTOR = str(RAIZ / "motor" / "actual" / "llama-server")
+MOTOR = str(RAIZ / "motor") + "/"     # cualquier motor/<versión>/llama-server de esta carpeta
+# El modelo elegido (ia-modelo): su nombre en Aider y su archivo, tal como los calcula config.sh.
+NOMBRE_AIDER, MODELO = subprocess.run(
+    ["/bin/bash", "-c", 'source "$0/config.sh"; printf "%s\\n%s\\n" "$IA_AIDER_NOMBRE" "$IA_MODELO"', str(RAIZ)],
+    capture_output=True, text=True).stdout.split("\n")[:2]
 PUERTO = 18080
 CLAVE = (RAIZ / "estado" / "clave").read_text().strip()
 RESULTADOS = []
@@ -44,7 +48,7 @@ def motores():
     vivos = []
     for linea in salida.splitlines():
         partes = linea.strip().split(None, 2)
-        if len(partes) == 3 and partes[2].startswith(MOTOR):
+        if len(partes) == 3 and partes[2].startswith(MOTOR) and partes[2].split()[0].endswith("/llama-server"):
             vivos.append((int(partes[0]), int(partes[1])))
     return vivos
 
@@ -344,7 +348,7 @@ def p_modos():
     limpiar()
     a, la = abrir_ia(CARPETA)
     b, lb = abrir_ia(CARPETA, nombre="ia-profundo")
-    ok = la and lb and len(motores()) == 1 and b.ve("qwen3.8-profundo") and a.ve("qwen3.8-normal")
+    ok = la and lb and len(motores()) == 1 and b.ve(NOMBRE_AIDER + "-profundo") and a.ve(NOMBRE_AIDER + "-normal")
     a.escribir("/exit\r")
     b.escribir("/exit\r")
     a.esperar_fin(60)
@@ -399,9 +403,11 @@ def p_modelo_incompleto():
                     symlinks=True)
     (falsa / "modelos").mkdir()
     (falsa / "motor").symlink_to(RAIZ / "motor")
-    with open(falsa / "modelos" / "Qwen3.8-27B-Q8_0.gguf", "wb") as f:
+    rel = Path(MODELO).relative_to(RAIZ / "modelos")      # el primer archivo del modelo elegido, cortado
+    (falsa / "modelos" / rel).parent.mkdir(parents=True, exist_ok=True)
+    with open(falsa / "modelos" / rel, "wb") as f:
         f.truncate(1024 * 1024)
-    shutil.copy(RAIZ / "modelos" / "Qwen3.8-27B-Q8_0.gguf.sha256-esperado", falsa / "modelos")
+    shutil.copy(RAIZ / "modelos" / (str(rel) + ".sha256-esperado"), (falsa / "modelos" / rel).parent)
     for sub in ("sesiones",):
         (falsa / "estado" / sub).mkdir(parents=True, exist_ok=True)
     r = subprocess.run([str(falsa / "bin" / "ia"), "--no-git", "--message", "hola"], cwd=CARPETA,

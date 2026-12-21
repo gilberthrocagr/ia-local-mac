@@ -233,7 +233,105 @@ def pedir(puerto, metodo, ruta, cuerpo=None, clave=CLAVE, cab=None):
     return r.status, datos
 
 
+def probar_pagina_fija():
+    """La página fija (pagina/b12292): se sirve del disco con cualquier motor, con TODOS los arreglos puestos
+    en su código de verdad (no en uno de mentira)."""
+    fija = RAIZ / "pagina" / "b12292"
+    if not (fija / "index.html").is_file():
+        prueba("página fija: está en pagina/b12292", False, "falta")
+        return
+    tmp = tempfile.mkdtemp(prefix="ia-chats-fija-")
+    estado = os.path.join(tmp, "estado")
+    os.makedirs(estado, mode=0o700)
+    with open(os.path.join(estado, "claves-motor"), "w") as f:
+        f.write(CLAVE + "\n")
+    pm, pp = puerto_libre(), puerto_libre()
+    motor = ThreadingHTTPServer(("127.0.0.1", pm), Motor)
+    motor.daemon_threads = True
+    threading.Thread(target=motor.serve_forever, daemon=True).start()
+    env = dict(os.environ, IA_RAIZ=str(RAIZ), IA_ESTADO=estado, IA_PUERTO=str(pm), IA_PUERTO_PAGINA=str(pp),
+               IA_IMAGENES="no", IA_PAGINA_FIJA=str(fija))
+    ruta_log = os.path.join(tmp, "pagina.log")
+    log = open(ruta_log, "w")
+    pagina = subprocess.Popen([sys.executable, "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", pp), 0.2).close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        st, html = pedir(pp, "GET", "/", clave=None)
+        html = html.decode()
+        nombre = html.split("./_app/immutable/bundle.")[1].split('"')[0] if "./_app/immutable/bundle." in html else ""
+        prueba("página fija: la sirve del disco, con ia-chats.js", st == 200 and 'src="./ia-chats.js?v=' in html, str(st))
+        prueba("página fija: su código va con los arreglos (otro nombre)",
+               nombre.startswith("CAGuONUg.ia-chats-") and nombre.endswith(".js"), nombre)
+        st, js = pedir(pp, "GET", "/_app/immutable/bundle." + nombre, clave=None, cab={"Accept-Encoding": "gzip"})
+        js = js.decode()
+        expuestos = [n for n in ("db", "conv", "grupos", "chat") if "(globalThis.__iaLocal||(globalThis.__iaLocal={})).%s=" % n in js]
+        prueba("página fija: deja a mano base, conversaciones, grupos y chat", st == 200 and len(expuestos) == 4, ",".join(expuestos))
+        prueba("página fija: los 4 arreglos de retomar están puestos",
+               "for(let __iaN=0;__iaN<8;__iaN++)" in js and "globalThis.__iaSinNada" in js
+               and "const __iaVigia=setInterval" in js and "finally{clearInterval(__iaVigia);" in js)
+        with open(ruta_log) as f:
+            avisos = [l.strip() for l in f if "AVISO" in l]
+        prueba("página fija: ningún aviso de «no encuentro dónde engancharme»", not avisos, "; ".join(avisos)[:300])
+        if shutil.which("node"):
+            ruta_js = os.path.join(tmp, "codigo.mjs")
+            with open(ruta_js, "w", encoding="utf-8") as f:
+                f.write(js)
+            chequeo = subprocess.run(["node", "--check", ruta_js], capture_output=True, text=True)
+            prueba("página fija: con los cambios sigue siendo JavaScript válido", chequeo.returncode == 0, chequeo.stderr[-200:])
+        st, sw = pedir(pp, "GET", "/sw.js", clave=None)
+        sw = sw.decode()
+        prueba("página fija: sw.js se pone solo y guarda el código con arreglos",
+               st == 200 and sw.startswith('self.addEventListener("install"') and ("bundle." + nombre) in sw
+               and "bundle.CAGuONUg.js" not in sw)
+        st, ico = pedir(pp, "GET", "/favicon.svg", clave=None)
+        prueba("página fija: iconos sin clave", st == 200 and ico == (fija / "favicon.svg").read_bytes(), str(st))
+        c = http.client.HTTPConnection("127.0.0.1", pp, timeout=30)
+        c.request("GET", "/_app/immutable/assets/bundle.T5LmKmrW.css", headers={"Accept-Encoding": "gzip"})
+        r = c.getresponse()
+        css = r.read()
+        prueba("página fija: los estilos van comprimidos y se guardan para siempre",
+               r.status == 200 and r.getheader("Content-Encoding") == "gzip" and "immutable" in (r.getheader("Cache-Control") or "")
+               and gzip.decompress(css) == (fija / "_app/immutable/assets/bundle.T5LmKmrW.css").read_bytes())
+        c.close()
+        st, b = pedir(pp, "GET", "/build.json", clave=None)
+        prueba("página fija: build.json dice b12292", st == 200 and b"b12292" in b)
+        fuera = [pedir(pp, "GET", r, clave=None)[1] for r in ("/../config.sh", "/%2e%2e/config.sh", "/..%2fconfig.sh",
+                                                               "/_app/../../config.sh")]
+        prueba("página fija: no sirve nada de fuera de su carpeta", all(b"IA_RAIZ" not in x for x in fuera))
+        st, _ = pedir(pp, "GET", "/props")
+        prueba("página fija: lo que no es de la página va al motor (/props)", st == 200, str(st))
+        st, e = pedir(pp, "GET", "/ia-chats/estado")
+        prueba("estado: dice cuántos trabajos y respuestas hay en marcha",
+               st == 200 and json.loads(e).get("trabajos") == 0 and json.loads(e).get("respondiendo") == 0, e[:200].decode())
+        hilo = threading.Thread(target=pedir, args=(pp, "POST", "/v1/chat/completions",
+                                                    {"stream": True, "messages": [{"role": "user", "content": "hola"}]}),
+                                daemon=True)
+        hilo.start()           # el motor de mentira tarda 1,5 s en contestar
+        time.sleep(0.7)
+        durante = json.loads(pedir(pp, "GET", "/ia-chats/estado")[1]).get("respondiendo")
+        hilo.join(10)          # que termine aquí: si no, se cruza con las pruebas de abajo
+        despues = json.loads(pedir(pp, "GET", "/ia-chats/estado")[1]).get("respondiendo")
+        prueba("estado: mientras contesta, lo cuenta (para no cortarla al cambiar de modelo)",
+               durante == 1 and despues == 0, "%s y %s" % (durante, despues))
+    finally:
+        pagina.terminate()
+        try:
+            pagina.wait(10)
+        except subprocess.TimeoutExpired:
+            pagina.kill()
+        log.close()
+        motor.shutdown()
+        motor.server_close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main():
+    probar_pagina_fija()
     tmp = tempfile.mkdtemp(prefix="ia-chats-prueba-")
     estado = os.path.join(tmp, "estado")
     os.makedirs(estado, mode=0o700)
@@ -256,7 +354,8 @@ def main():
     env = dict(os.environ, IA_RAIZ=str(RAIZ), IA_ESTADO=estado, IA_PUERTO=str(pm), IA_PUERTO_PAGINA=str(pp),
                IA_CHATS_ESPERA="3", IA_AVANCE_SEGUNDOS="0.3", IA_IMAGENES="si", IA_IMAGENES_SD=sd,
                IA_IMAGENES_MODELO=os.path.join(tmp, "modelo"), IA_IMAGENES_TEXTO=os.path.join(tmp, "texto"),
-               IA_IMAGENES_VAE=os.path.join(tmp, "vae"), IA_IMAGENES_LOG=os.path.join(tmp, "imagenes.log"))
+               IA_IMAGENES_VAE=os.path.join(tmp, "vae"), IA_IMAGENES_LOG=os.path.join(tmp, "imagenes.log"),
+               IA_PAGINA_FIJA="")   # estas pruebas usan la página del motor de mentira; la fija va aparte
     log = open(os.path.join(tmp, "pagina.log"), "w")
     pagina = subprocess.Popen([sys.executable, "-I", str(RAIZ / "lib" / "pagina.py")], env=env, stdout=log, stderr=log)
     try:

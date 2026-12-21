@@ -2,12 +2,48 @@
 # Lo cargan las órdenes de bin/. Cada ajuste se puede cambiar para una sola vez poniéndolo
 # delante de la orden, por ejemplo:  IA_REPOSO_SEGUNDOS=60 ia
 # Lo medido está en pruebas/RESULTADOS.md (MacBook Pro M1 Max, GPU de 24 núcleos, 64 GB).
-# Cuánto piensa cada orden (ia / ia-profundo) se ajusta en aider/ajustes.yml.
+# Cuánto piensa cada orden (ia / ia-profundo) se ajusta en aider/ajustes-<modelo>.yml.
 
 IA_RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-IA_MOTOR="$IA_RAIZ/motor/actual/llama-server"      # llama.cpp oficial (b12292)
-IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
+# ---------- Qué modelo usa (lo cambia «ia-modelo qwen3|qwen4»; queda en estado/modelo) ----------
+# Los dos no caben juntos en la RAM: nunca se prenden a la vez (ia-modelo apaga uno antes de prender
+# el otro). La página del iPhone, los chats, los trabajos, las fotos y las imágenes son los mismos.
+IA_MODELO_ELEGIDO="${IA_MODELO_ELEGIDO:-$(cat "$IA_RAIZ/estado/modelo" 2>/dev/null)}"
+case "$IA_MODELO_ELEGIDO" in
+  qwen4)
+    # Qwen4-35B-A3B Q8_0 de ggml-org (MoE: 3B activos por palabra; ~4 veces más rápido que el 27B).
+    # Tres partes (49 GB en disco), pero su tabla de 11,5 GB (per_layer_token_embd) se lee del disco
+    # a demanda: en la RAM ocupa ~38 GB. instalar.sh la pone al final de la parte 2: si no, al fijar el
+    # modelo en la RAM (mmap+mlock) quedaría fija también (ver lib/ple_al_final.py).
+    IA_MOTOR="$IA_RAIZ/motor/llama-b13559/llama-server"   # llama.cpp oficial (b13559): Qwen4 pide ≥ b13077
+    IA_MODELO="$IA_RAIZ/modelos/qwen4/Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf"   # el motor busca las otras dos
+    IA_MODELO_ARCHIVOS="$IA_MODELO ${IA_MODELO%-00001-of-00003.gguf}-00002-of-00003.gguf ${IA_MODELO%-00001-of-00003.gguf}-00003-of-00003.gguf"
+    IA_ALIAS="qwen4"
+    IA_MTP_MODELO="$IA_RAIZ/modelos/qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf"   # sus capas MTP vienen aparte
+    IA_MODELO_VISTA="$IA_RAIZ/modelos/qwen4/mmproj-Qwen4-35B-A3B-Q8_0.gguf"
+    IA_AIDER_NOMBRE="qwen4"
+    IA_RAM_DEL_MODELO=44
+    ;;
+  *)
+    IA_MODELO_ELEGIDO="qwen3"
+    IA_MOTOR="$IA_RAIZ/motor/actual/llama-server"      # llama.cpp oficial (b12292)
+    IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
+    IA_MODELO_ARCHIVOS="$IA_MODELO"
+    IA_ALIAS="qwen3.8"
+    IA_MTP_MODELO=""                                    # sus capas MTP vienen dentro del modelo
+    IA_MODELO_VISTA="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
+    IA_AIDER_NOMBRE="qwen3.8"
+    IA_RAM_DEL_MODELO=36
+    ;;
+esac
+# Los ajustes de Aider de cada modelo (cada uno acepta niveles de pensar distintos).
+IA_AIDER_AJUSTES="$IA_RAIZ/aider/ajustes-$IA_MODELO_ELEGIDO.yml"
+[ -f "$IA_AIDER_AJUSTES" ] || IA_AIDER_AJUSTES="$IA_RAIZ/aider/ajustes-qwen3.yml"
+# La página de chat del iPhone: una copia fija de la que traía el motor b12292, con la que se probaron
+# todos los arreglos de lib/ia-chats.js. Así es la misma con cualquier motor. Vacío = la del motor.
+IA_PAGINA_FIJA="${IA_PAGINA_FIJA-$IA_RAIZ/pagina/b12292}"
+
 IA_HOST="127.0.0.1"                                 # solo este equipo
 IA_PUERTO="${IA_PUERTO:-18080}"
 IA_CONTEXTO="${IA_CONTEXTO:-131072}"                # tokens que puede tener a la vista
@@ -33,8 +69,8 @@ IA_CACHE_V="${IA_CACHE_V:-q8_0}"
 # cargar solo con el siguiente pedido.
 IA_REPOSO_SEGUNDOS="${IA_REPOSO_SEGUNDOS:-900}"
 
-# Memoria que necesita libre para ir bien (modelo + contexto), en GB. Medido: 33-35.
-IA_RAM_NECESARIA="${IA_RAM_NECESARIA:-36}"
+# Memoria que necesita libre para ir bien (modelo + contexto), en GB. Medido con Qwen3: 33-35.
+IA_RAM_NECESARIA="${IA_RAM_NECESARIA:-$IA_RAM_DEL_MODELO}"
 
 # ---------- Desde el iPhone (ia-iphone) ----------
 # La página de chat que trae el motor. El motor sigue escuchando solo en este equipo (IA_HOST);
@@ -69,7 +105,7 @@ IA_TRABAJO_ESPERA="${IA_TRABAJO_ESPERA:-si}"
 # Fotos: la IA mira las imágenes que le mandas (la parte de vista del modelo, 0,93 GB). Cada foto
 # se reduce a lo sumo a IA_VISTA_TOKENS (medido: una foto de 1024×1024 con su pregunta, 18 s). "no" = sin vista.
 IA_VISTA="${IA_VISTA:-si}"
-IA_VISTA_MMPROJ="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
+IA_VISTA_MMPROJ="$IA_MODELO_VISTA"                  # la de cada modelo (arriba)
 IA_VISTA_TOKENS="${IA_VISTA_TOKENS:-2048}"
 # Y al menos 1024 por imagen: lo pide el motor para los modelos Qwen-VL (si no, ve peor las fotos chicas).
 IA_VISTA_TOKENS_MIN="${IA_VISTA_TOKENS_MIN:-1024}"

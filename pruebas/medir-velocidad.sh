@@ -44,7 +44,9 @@ for V in $LISTA; do
   ( while :; do echo "$(date +%T) $(vm_stat | awk -F: '/Pageins|occupied by compressor|wired down/{gsub(/[ .]/,"",$2); gsub(/ /,"_",$1); printf "%s=%s ", $1, $2}')"; sleep 5; done ) > "$IA_LOGS/memoria-$V.log" 2>&1 &
   VIGILA=$!
   # shellcheck disable=SC2086
-  "$IA_MOTOR" -m "$IA_MODELO" -a qwen3.8 --host 127.0.0.1 --port $PUERTO \
+  # Qwen4 trae sus capas MTP en un archivo aparte.
+  case "$ARGS" in *draft-mtp*) [ -n "$IA_MTP_MODELO" ] && ARGS="$ARGS --spec-draft-model $IA_MTP_MODELO" ;; esac
+  "$IA_MOTOR" -m "$IA_MODELO" -a "$IA_ALIAS" --host 127.0.0.1 --port $PUERTO \
     -c "$IA_CONTEXTO" -np 1 -ngl 99 -fa on -b 2048 $ARGS \
     --jinja --no-webui --api-key "$CLAVE" > "$IA_LOGS/velocidad-$V.log" 2>&1 &
   PID=$!
@@ -54,7 +56,8 @@ for V in $LISTA; do
   done
   CARGA=$(( $(date +%s) - T0 ))
   RSS=$(ps -p $PID -o rss= | tr -d ' ')
-  LINEA=$(python3 "$RAIZ/pruebas/medir.py" "http://127.0.0.1:$PUERTO" "$CLAVE" "$V: $ARGS")
+  LINEA=$(IA_SIN_PENSAR="$([ "$IA_MODELO_ELEGIDO" = qwen4 ] && echo off || echo none)" \
+          python3 "$RAIZ/pruebas/medir.py" "http://127.0.0.1:$PUERTO" "$CLAVE" "$IA_MODELO_ELEGIDO $V: $ARGS")
   RSS2=$(ps -p $PID -o rss= | tr -d ' ')
   kill $PID; wait $PID 2>/dev/null
   kill $VIGILA 2>/dev/null; wait $VIGILA 2>/dev/null

@@ -3,18 +3,33 @@
 # Sirve para instalar desde cero y para reparar: lo que ya está bien no lo vuelve a bajar.
 #
 #   1. Motor: llama.cpp oficial para macOS arm64 (con su huella comprobada)
-#   2. Modelo: Qwen3.8-27B Q8_0 de bartowski (29,1 GB, con su huella comprobada)
-#   3. Aider 0.86.2 con uv
-#   4. La clave del motor y las órdenes ia, ia-profundo, ia-apagar, ia-estado, ia-iphone en ~/.local/bin
+#   2. Modelo, con su huella comprobada: el que diga ia-modelo (estado/modelo), o el de delante:
+#        IA_MODELO_ELEGIDO=qwen4 ./instalar.sh   Qwen4-35B-A3B Q8_0 de ggml-org (3 partes, 49 GB + 2,6 GB)
+#        IA_MODELO_ELEGIDO=qwen3 ./instalar.sh   Qwen3.8-27B Q8_0 de bartowski (29,1 GB)
+#   3. Vista (fotos) y crear imágenes
+#   4. Aider 0.86.2 con uv
+#   5. La clave del motor y las órdenes ia, ia-profundo, ia-apagar, ia-estado, ia-iphone, ia-modelo en ~/.local/bin
 
 set -e
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RAIZ/config.sh"
 source "$RAIZ/lib/comun.sh"
 
-MOTOR_VERSION="b12292"
-MOTOR_SHA256="94b860a529a64aecfe20c4b9ccb9ca6fb4cf9126b019f3380ee02d7951ca11ef"
+if [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
+  MOTOR_VERSION="b13559"        # Qwen4 pide ≥ b13077
+  MOTOR_SHA256="59fdff6b7407771bbeb3cfe7122fcb908193905ff8b2046467a87391c9f19d44"
+else
+  MOTOR_VERSION="b12292"
+  MOTOR_SHA256="94b860a529a64aecfe20c4b9ccb9ca6fb4cf9126b019f3380ee02d7951ca11ef"
+fi
 MOTOR_URL="https://github.com/ggml-org/llama.cpp/releases/download/$MOTOR_VERSION/llama-$MOTOR_VERSION-bin-macos-arm64.tar.gz"
+# Qwen4: de ggml-org, fijado a la versión del repositorio que se probó. Huella, bytes y nombre.
+QWEN4_COMMIT="3491e7cd686ae33d406931faf76db98fc6cb9c06"
+QWEN4_ARCHIVOS="b03df4acf9c15005f646f0fe5800e08f6612d8e91542037c5efec740752afe97 10948032 Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf
+1711040e2f336c3772a028c25efd184327278ee07461ae4f2e913da883f15a8d 6373625248 Qwen4-35B-A3B-Q8_0-00003-of-00003.gguf
+a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491 614194208 mmproj-Qwen4-35B-A3B-Q8_0.gguf
+26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2 2006806176 mtp-Qwen4-35B-A3B-Q8_0.gguf
+3c4409015f3c39342f41797094ba5d0789c4001c8cf5ad0162292f9737146ff7 42619392576 Qwen4-35B-A3B-Q8_0-00002-of-00003.gguf"
 # Fijado a la versión del repositorio que se probó (no a "main"): si el autor vuelve a subir el
 # archivo, se sigue bajando este y su huella cuadra.
 MODELO_COMMIT="87410e7b9a5c21e6ca70c0c9cc5237de909fe621"
@@ -33,15 +48,56 @@ paso "1/5 Motor llama.cpp $MOTOR_VERSION"
 if [ -x "$RAIZ/motor/llama-$MOTOR_VERSION/llama-server" ]; then
   echo "Ya está."
 else
-  TMP="$RAIZ/motor/llama-$MOTOR_VERSION.tar.gz"
-  curl -L --fail -s -S -o "$TMP" "$MOTOR_URL"
-  echo "$MOTOR_SHA256  $TMP" | shasum -a 256 -c -
-  tar -xzf "$TMP" -C "$RAIZ/motor"
-  rm -f "$TMP"
+  TMP="$(mktemp -d "$RAIZ/motor/.bajando-XXXXXX")"
+  curl -L --fail -s -S -o "$TMP/motor.tar.gz" "$MOTOR_URL"
+  echo "$MOTOR_SHA256  $TMP/motor.tar.gz" | shasum -a 256 -c -
+  mkdir "$TMP/x" && tar -xzf "$TMP/motor.tar.gz" -C "$TMP/x"
+  D="$(dirname "$(find "$TMP/x" -name llama-server -type f | head -1)")"
+  mv "$D" "$RAIZ/motor/llama-$MOTOR_VERSION"
+  rm -rf "$TMP"
 fi
 ln -sfn "llama-$MOTOR_VERSION" "$RAIZ/motor/actual"
 "$IA_MOTOR" --version 2>&1 | head -1
 
+if [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
+paso "2/5 Modelo Qwen4-35B-A3B Q8_0 (3 partes, 49 GB) con su MTP y su vista (2,6 GB)"
+mkdir -p "$(dirname "$IA_MODELO")"
+echo "$QWEN4_ARCHIVOS" | while read -r SHA BYTES NOMBRE; do
+  F="$(dirname "$IA_MODELO")/$NOMBRE"
+  echo "$SHA $BYTES" > "$F.sha256-esperado"
+  if [ -f "$F.ple-al-final" ]; then
+    # Ya se le movió la tabla grande al final (abajo): su huella es otra, la comprobó ese paso.
+    echo "  ya está: $NOMBRE (con la tabla al final)"
+    stat -f %z "$F" | awk -v s="$SHA" '{print s, $1}' > "$F.sha256-esperado"
+    continue
+  fi
+  if [ -f "$F.verificado" ] && [ "$(stat -f %z "$F" 2>/dev/null)" = "$BYTES" ]; then
+    echo "  ya está: $NOMBRE"; continue
+  fi
+  rm -f "$F.verificado"
+  [ "$(stat -f %z "$F" 2>/dev/null || echo 0)" -gt "$BYTES" ] && mv -f "$F" "$F.corrupto"
+  until [ "$(stat -f %z "$F" 2>/dev/null || echo 0)" = "$BYTES" ]; do
+    echo "  bajando $NOMBRE (si se corta, vuelve a ejecutar instalar.sh y sigue donde iba)..."
+    curl -L --fail -C - --retry 5 --retry-delay 10 -# -o "$F" \
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/$QWEN4_COMMIT/$NOMBRE" || sleep 10
+  done
+  echo "  comprobando la huella de $NOMBRE..."
+  if ! echo "$SHA  $F" | shasum -a 256 -c - >/dev/null; then
+    mv -f "$F" "$F.corrupto"
+    echo "$NOMBRE bajó dañado (lo dejé como $F.corrupto). Vuelve a ejecutar instalar.sh"
+    exit 1
+  fi
+  date '+%Y-%m-%d %H:%M' > "$F.verificado"
+done
+# Su tabla grande (11,5 GB, se lee del disco a demanda) al final de la parte 2: si no, al fijar el
+# modelo en la RAM quedaría fija también (49 GB en vez de 38). Mismo modelo; se comprueba trozo por trozo.
+P2="${IA_MODELO%-00001-of-00003.gguf}-00002-of-00003.gguf"
+if [ ! -f "$P2.ple-al-final" ]; then
+  echo "  moviendo su tabla grande al final de la parte 2 (necesita 43 GB libres un rato; ~10 min)..."
+  /usr/bin/python3 -I "$RAIZ/lib/ple_al_final.py" "$P2"
+  stat -f %z "$P2" | awk -v s="$(awk '{print $1}' "$P2.sha256-esperado")" '{print s, $1}' > "$P2.sha256-esperado"
+fi
+else
 paso "2/5 Modelo Qwen3.8-27B Q8_0 (29,1 GB)"
 echo "$MODELO_SHA256 $MODELO_BYTES" > "$IA_MODELO.sha256-esperado"
 MARCA="$IA_MODELO.verificado"
@@ -64,6 +120,7 @@ else
   fi
   date '+%Y-%m-%d %H:%M' > "$MARCA"
 fi
+fi
 
 paso "3/5 Vista (fotos) y crear imágenes (12 GB)"
 # Cada archivo con su huella: si ya está bien no se baja otra vez; si se corta, sigue donde iba.
@@ -81,7 +138,7 @@ bajar_comprobado() {
     mv -f "$dest.parte" "$dest.corrupto"; echo "  ${dest##*/} bajó dañado: vuelve a ejecutar instalar.sh"; return 1
   fi
 }
-if [ "$IA_VISTA" = "si" ]; then
+if [ "$IA_VISTA" = "si" ] && [ "$IA_MODELO_ELEGIDO" != "qwen4" ]; then   # la de Qwen4 viene en el paso 2
   bajar_comprobado "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/$MODELO_COMMIT/mmproj-Qwen3.8-27B-f16.gguf" \
     "$IA_VISTA_MMPROJ" cb0a71fe9b84af2552fc6260acf8e9773a29d115c683aba01c72a7ac537b212b || exit 1
 fi
@@ -120,7 +177,7 @@ if [ ! -s "$IA_CLAVE" ]; then
   ( umask 077; openssl rand -hex 24 > "$IA_CLAVE" )
   echo "Clave nueva en $IA_CLAVE"
 fi
-for o in ia ia-profundo ia-apagar ia-estado ia-iphone; do
+for o in ia ia-profundo ia-apagar ia-estado ia-iphone ia-modelo; do
   ln -sfn "$RAIZ/bin/$o" "$HOME/.local/bin/$o"
   echo "  $HOME/.local/bin/$o"
 done

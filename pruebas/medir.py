@@ -15,8 +15,11 @@ URL, CLAVE, ETIQUETA = sys.argv[1], sys.argv[2], sys.argv[3]
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
 
-def pedir(mensajes, max_tokens, esfuerzo="none", **extra):
-    cuerpo = {"model": "qwen3.8", "messages": mensajes, "max_tokens": max_tokens,
+SIN_PENSAR = __import__("os").environ.get("IA_SIN_PENSAR", "none")   # Qwen3: "none"; Qwen4: "off"
+
+
+def pedir(mensajes, max_tokens, esfuerzo=SIN_PENSAR, **extra):
+    cuerpo = {"model": "local", "messages": mensajes, "max_tokens": max_tokens,
               "temperature": 0.7, "top_p": 0.8, "reasoning_effort": esfuerzo, **extra}
     req = urllib.request.Request(
         URL + "/v1/chat/completions", data=json.dumps(cuerpo).encode(),

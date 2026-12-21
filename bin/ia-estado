@@ -1,5 +1,5 @@
 #!/bin/bash
-# ia-estado  Dice si la IA local está prendida, cuántas sesiones la usan y cuánta RAM ocupa.
+# ia-estado  Dice si la IA local está prendida, con qué modelo, cuántas sesiones la usan y cuánta RAM ocupa.
 
 YO="$(readlink -f "${BASH_SOURCE[0]}")"
 RAIZ="$(cd "$(dirname "$YO")/.." && pwd -P)"
@@ -28,6 +28,7 @@ if ia_servidor_vivo; then
   else
     echo "IA local: PRENDIDA, cargando el modelo"
   fi
+  echo "  Modelo: $(ps -p "$PID" -o command= 2>/dev/null | /usr/bin/grep -q "Qwen4" && echo "Qwen4-35B-A3B" || echo "Qwen3.8-27B")$(ia_motor_al_dia "$PID" || echo " (ojo: el elegido es $IA_MODELO_ELEGIDO; para pasarlo: ia-modelo $IA_MODELO_ELEGIDO)")"
   echo "  Memoria que ocupa: $(gb "${RSS:-0}") GB"
   echo "  Sesiones de Aider abiertas: $SESIONES"
   echo "  Motor: pid $PID, puerto $(ia_puerto_activo) (solo este equipo)"
@@ -43,3 +44,4 @@ if [ -n "$SUELTOS" ]; then
   echo "  Ojo: hay un motor suelto (pid $SUELTOS). Apágalo con: ia-apagar"
 fi
 echo "  Mac: unos $(ia_ram_libre_gb) GB de RAM libres de 64"
+echo "  Modelo elegido: $IA_MODELO_ELEGIDO (para cambiarlo: ia-modelo)"

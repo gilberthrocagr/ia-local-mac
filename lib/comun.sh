@@ -75,13 +75,20 @@ ia_candado_soltar() {
 
 ia_pid_servidor() { cat "$IA_PID_SERVIDOR" 2>/dev/null; }
 
+# ¿Esta orden es un llama-server de esta carpeta, de cualquier versión (motor/<versión>/llama-server)?
+# Se reconocen todos, no solo el del modelo elegido: al cambiar de modelo (ia-modelo), el que quedó
+# prendido también es nuestro y se apaga. Así nunca quedan dos en la RAM.
+ia_es_orden_de_motor() {
+  case "$1" in "$IA_RAIZ/motor/"*"/llama-server "*|"$IA_RAIZ/motor/"*"/llama-server") return 0 ;; esac
+  return 1
+}
+
 # ¿El pid es un llama-server de esta carpeta? (protege de pids reutilizados)
 ia_es_nuestro_motor() {
   local cmd
   [ -n "$1" ] || return 1
   cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
-  case "$cmd" in "$IA_MOTOR"*) return 0 ;; esac
-  return 1
+  ia_es_orden_de_motor "$cmd"
 }
 
 ia_servidor_vivo() { ia_es_nuestro_motor "$(ia_pid_servidor)"; }
@@ -89,7 +96,7 @@ ia_servidor_vivo() { ia_es_nuestro_motor "$(ia_pid_servidor)"; }
 # Todos los llama-server de esta carpeta, estén o no en el pid guardado.
 ia_motores_vivos() {
   ps -axo pid=,command= 2>/dev/null | while read -r pid cmd; do
-    case "$cmd" in "$IA_MOTOR"*) echo "$pid" ;; esac
+    ia_es_orden_de_motor "$cmd" && echo "$pid"
   done
 }
 
@@ -144,7 +151,7 @@ ia_vigia_lanzar() {
 ia_servidor_arrancar() {
   local args pid
   ia_rotar_log "$IA_LOGS/servidor.log"
-  args=( -m "$IA_MODELO" -a qwen3.8
+  args=( -m "$IA_MODELO" -a "$IA_ALIAS"
          --host "$IA_HOST" --port "$IA_PUERTO"
          -c "$IA_CONTEXTO" -np 1 -ngl 99 -fa on
          --load-mode mmap+mlock
@@ -168,6 +175,8 @@ ia_servidor_arrancar() {
   fi
   if [ "$IA_MTP" = "si" ]; then
     args=( "${args[@]}" --spec-type draft-mtp --spec-draft-n-max "$IA_MTP_N" )
+    # Qwen4 trae sus capas MTP en un archivo aparte; Qwen3 las lleva dentro.
+    [ -n "$IA_MTP_MODELO" ] && args=( "${args[@]}" --spec-draft-model "$IA_MTP_MODELO" )
   fi
   # La vista (fotos). Con un tope por imagen: sin él, una foto de 12 MP serían ~12 mil tokens (~2 min).
   if ia_vista_lista; then
@@ -305,6 +314,8 @@ ia_vista_lista() { [ "$IA_VISTA" = "si" ] && [ -f "$IA_VISTA_MMPROJ" ]; }
 ia_motor_al_dia() {
   local cmd
   cmd=$(ps -p "$1" -o command= 2>/dev/null) || return 1
+  # El modelo elegido (ia-modelo) con su motor: si se cambió de modelo, el prendido ya no sirve.
+  case "$cmd" in "$IA_MOTOR -m $IA_MODELO "*) ;; *) return 1 ;; esac
   case "$cmd" in *--webui*"$IA_CLAVES_MOTOR"*|*"$IA_CLAVES_MOTOR"*--webui*) ;; *) return 1 ;; esac
   if ia_vista_lista; then
     case "$cmd" in *"--mmproj $IA_VISTA_MMPROJ"*) ;; *) return 1 ;; esac
@@ -355,6 +366,7 @@ ia_pagina_arrancar() {
     IA_CLAVES_MOTOR="$IA_CLAVES_MOTOR" IA_TRABAJOS="$IA_TRABAJOS" IA_TRABAJO_ESPERA="$IA_TRABAJO_ESPERA" \
     IA_VISTA_TOKENS="$IA_VISTA_TOKENS" IA_IMAGENES="$IA_IMAGENES" IA_IMAGENES_SD="$IA_IMAGENES_SD" \
     IA_IMAGENES_MODELO="$IA_IMAGENES_MODELO" IA_IMAGENES_TEXTO="$IA_IMAGENES_TEXTO" IA_IMAGENES_VAE="$IA_IMAGENES_VAE" \
+    IA_PAGINA_FIJA="$IA_PAGINA_FIJA" \
     nohup "$py" -I "$IA_RAIZ/lib/pagina.py" >> "$IA_LOGS/pagina.log" 2>&1 < /dev/null &
   p=$!
   echo "$p|$(ia_arranque_de "$p")" > "$IA_PID_PAGINA"
@@ -401,15 +413,25 @@ ia_comprobar_instalacion() {
   if [ ! -x "$IA_MOTOR" ]; then
     ia_aviso "Falta el motor ($IA_MOTOR). Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
   fi
-  if [ ! -f "$IA_MODELO" ]; then
-    ia_aviso "Falta el modelo ($IA_MODELO). Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
-  else
-    esperado=$(awk '{print $2}' "$IA_MODELO.sha256-esperado" 2>/dev/null)
-    tam=$(stat -f %z "$IA_MODELO" 2>/dev/null)
+  local f
+  for f in $IA_MODELO_ARCHIVOS $IA_MTP_MODELO; do
+    if [ ! -f "$f" ]; then
+      ia_aviso "Falta el modelo ($f). Ejecuta: IA_MODELO_ELEGIDO=$IA_MODELO_ELEGIDO $IA_RAIZ/instalar.sh"; ok=1
+      continue
+    fi
+    esperado=$(awk '{print $2}' "$f.sha256-esperado" 2>/dev/null)
+    tam=$(stat -f %z "$f" 2>/dev/null)
     if [ -n "$esperado" ] && [ "$tam" != "$esperado" ]; then
       ia_aviso "El modelo está a medio bajar ($tam de $esperado bytes). Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
-    elif [ ! -f "$IA_MODELO.verificado" ]; then
-      ia_aviso "El modelo no tiene la huella comprobada. Ejecuta: $IA_RAIZ/instalar.sh"; ok=1
+    elif [ ! -f "$f.verificado" ]; then
+      ia_aviso "El modelo no tiene la huella comprobada ($f). Ejecuta: IA_MODELO_ELEGIDO=$IA_MODELO_ELEGIDO $IA_RAIZ/instalar.sh"; ok=1
+    fi
+  done
+  # Qwen4: su tabla grande tiene que ir al final de la parte 2 (lib/ple_al_final.py), si no se quedaría fija en la RAM.
+  if [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
+    f="${IA_MODELO%-00001-of-00003.gguf}-00002-of-00003.gguf"
+    if [ -f "$f" ] && [ ! -f "$f.ple-al-final" ]; then
+      ia_aviso "A Qwen4 le falta un paso (su tabla grande al final). Ejecuta: IA_MODELO_ELEGIDO=qwen4 $IA_RAIZ/instalar.sh"; ok=1
     fi
   fi
   if [ ! -x "$IA_AIDER" ]; then

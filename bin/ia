@@ -98,9 +98,9 @@ export LITELLM_LOCAL_MODEL_COST_MAP=True
 
 "$IA_AIDER" \
   --env-file "$ENV_AIDER" \
-  --model "openai/qwen3.8-$MODO" \
-  --weak-model "openai/qwen3.8-rapido" \
-  --model-settings-file "$RAIZ/aider/ajustes.yml" \
+  --model "openai/$IA_AIDER_NOMBRE-$MODO" \
+  --weak-model "openai/$IA_AIDER_NOMBRE-rapido" \
+  --model-settings-file "$IA_AIDER_AJUSTES" \
   --model-metadata-file "$RAIZ/aider/modelo.json" \
   --edit-format diff \
   --no-auto-commits --no-dirty-commits \

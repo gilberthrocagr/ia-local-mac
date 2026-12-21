@@ -3,8 +3,9 @@
 #
 # Va entre Tailscale y el motor:  Tailscale -> 127.0.0.1:IA_PUERTO_PAGINA (esto) -> 127.0.0.1:IA_PUERTO (motor)
 #
-#  - La página ("/", "/sw.js" y su código): los pide al motor y les agrega lib/ia-chats.js, que copia
-#    los chats del navegador a esta Mac y trae los de tus otros equipos (iPhone, Mac, otra computadora).
+#  - La página ("/", "/sw.js" y su código): la copia fija de pagina/b12292 (o, sin ella, la del motor),
+#    con lib/ia-chats.js agregado, que copia los chats del navegador a esta Mac y trae los de tus otros
+#    equipos (iPhone, Mac, otra computadora). Fija, para que sea la misma con cualquier motor y modelo.
 #  - /ia-chats/...: guarda y entrega los chats (base SQLite en estado/chats/). Pide la misma clave que
 #    el motor. Lo borrado se marca como borrado, pero su contenido se queda en la base (se puede
 #    recuperar), y cada día se guarda una copia de la base (las últimas 7).
@@ -46,6 +47,9 @@ PUERTO = int(os.environ.get("IA_PUERTO_PAGINA") or "18081")
 CLAVES = os.environ.get("IA_CLAVES_MOTOR") or os.path.join(ESTADO, "claves-motor")
 CARPETA_CHATS = os.environ.get("IA_CHATS_CARPETA") or os.path.join(ESTADO, "chats")
 JS = os.path.join(RAIZ, "lib", "ia-chats.js")
+# La página fija (pagina/b12292): la que traía el motor b12292, con la que se probaron todos los arreglos.
+# Se sirve del disco con cualquier motor (Qwen3 o Qwen4). Vacío o sin la carpeta: la del motor, como antes.
+PAGINA_FIJA = os.environ.get("IA_PAGINA_FIJA", os.path.join(RAIZ, "pagina", "b12292"))
 PREFIJO = "/ia-chats/"
 TOPE_CUERPO = 200 * 1024 * 1024     # lo más que se acepta en un envío de chats
 TOPE_BAJADA = 4 * 1024 * 1024       # lo que se manda, más o menos, en cada tanda de bajada
@@ -329,8 +333,36 @@ class Base:
 
 # ---------------------------------------------------------------- la página con el guardado
 
+TIPOS = {".html": "text/html; charset=utf-8", ".js": "application/javascript", ".mjs": "application/javascript",
+         ".css": "text/css", ".json": "application/json", ".webmanifest": "application/manifest+json",
+         ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
+
+
+def archivo_fijo(ruta):
+    """El archivo de la página fija para esa ruta («/» es index.html), o None si no hay página fija o no
+    está. Nunca sale de su carpeta."""
+    if not PAGINA_FIJA or not os.path.isdir(PAGINA_FIJA):
+        return None
+    rel = "index.html" if ruta in ("/", "/index.html") else ruta.lstrip("/")
+    if not rel or "\x00" in rel:
+        return None
+    base = os.path.realpath(PAGINA_FIJA)
+    p = os.path.realpath(os.path.join(base, rel))
+    if not p.startswith(base + os.sep) or not os.path.isfile(p):
+        return None
+    return p
+
+
+def tipo_de(ruta):
+    return TIPOS.get(os.path.splitext(ruta)[1].lower(), "application/octet-stream")
+
+
 def motor_get(ruta):
-    """GET al motor. Devuelve (estado, cabeceras, cuerpo sin comprimir)."""
+    """GET al motor (o a la página fija, si la hay). Devuelve (estado, cabeceras, cuerpo sin comprimir)."""
+    fijo = archivo_fijo(ruta)
+    if fijo:
+        with open(fijo, "rb") as f:
+            return 200, [("Content-Type", tipo_de(fijo))], f.read()
     c = http.client.HTTPConnection(HOST, PUERTO_MOTOR, timeout=30)
     try:
         # El motor sirve su página comprimida y la niega (415) a quien no acepte gzip.
@@ -564,6 +596,22 @@ class Pagina:
     def __init__(self):
         self.candado = threading.Lock()
         self.codigos = {}     # nombre original -> (nombre nuevo, js, js comprimido) o None si no se pudo
+        self.fijos = {}       # archivo de la página fija -> (fecha, cuerpo, comprimido o None)
+
+    def fijo(self, archivo):
+        """(cuerpo, comprimido) de un archivo de la página fija; lo de texto va comprimido (el código pesa 10 MB)."""
+        fecha = os.stat(archivo).st_mtime
+        with self.candado:
+            guardado = self.fijos.get(archivo)
+        if guardado and guardado[0] == fecha:
+            return guardado[1], guardado[2]
+        with open(archivo, "rb") as f:
+            cuerpo = f.read()
+        texto = os.path.splitext(archivo)[1].lower() in (".html", ".js", ".mjs", ".css", ".json", ".webmanifest", ".svg")
+        comprimido = gzip.compress(cuerpo, 6) if texto and len(cuerpo) > 1024 else None
+        with self.candado:
+            self.fijos[archivo] = (fecha, cuerpo, comprimido)
+        return cuerpo, comprimido
 
     def huella_js(self):
         try:
@@ -736,6 +784,9 @@ class Manejador(BaseHTTPRequestHandler):
                     return self.servir_codigo(ruta[len("/_app/immutable/"):])
                 if ruta.startswith(imagenes.RUTA_WEB):
                     return self.servir_imagen(ruta[len(imagenes.RUTA_WEB):])
+                fijo = archivo_fijo(ruta)
+                if fijo:
+                    return self.servir_fijo(fijo, ruta)
             if ruta == "/v1/stream" and self.command in ("GET", "DELETE"):
                 t = trabajo_de(parse_qs(urlsplit(self.path).query).get("conv_id", [""])[0])
                 if t is not None:
@@ -784,6 +835,13 @@ class Manejador(BaseHTTPRequestHandler):
         self.responder(200, datos, "image/png", {"Cache-Control": "private, max-age=31536000, immutable",
                                                  "X-Content-Type-Options": "nosniff"})
 
+    def servir_fijo(self, archivo, ruta):
+        """Un archivo de la página fija (iconos, estilos, el código original…). Sin clave, como los servía
+        el motor. Lo de /_app/immutable/ no cambia nunca; lo demás se revisa en cada visita."""
+        cuerpo, comprimido = PAGINA.fijo(archivo)
+        cache = "public, max-age=31536000, immutable" if ruta.startswith("/_app/immutable/") else "no-cache"
+        self.responder(200, cuerpo, tipo_de(archivo), {"Cache-Control": cache}, comprimido)
+
     def servir_codigo(self, nombre):
         res = PAGINA.por_nombre(nombre)
         if not res:
@@ -812,7 +870,11 @@ class Manejador(BaseHTTPRequestHandler):
 
         equipo = (args.get("equipo", [""])[0])[:80]
         if que == "estado" and self.command == "GET":
-            return self.json(200, BASE.resumen())
+            r = BASE.resumen()
+            with TRABAJOS_CANDADO:   # trabajos de la Mac en marcha (ia-modelo no cambia de modelo con uno vivo)
+                r["trabajos"] = sum(1 for t in TRABAJOS.values() if not t.listo)
+            r["respondiendo"] = RESPONDIENDO.n   # respuestas normales que pasan ahora mismo al motor
+            return self.json(200, r)
         if que == "bajar" and self.command == "GET":
             return self.json(200, BASE.bajar(num("desde"), equipo))
         if que == "esperar" and self.command == "GET":
@@ -838,7 +900,8 @@ class Manejador(BaseHTTPRequestHandler):
 
     def pasar(self):
         cuerpo = self.leer_cuerpo()
-        if self.command == "POST" and self.path.split("?")[0].endswith("/chat/completions"):
+        respuesta = self.command == "POST" and self.path.split("?")[0].endswith("/chat/completions")
+        if respuesta:
             cuerpo, n = reparar_ordenes(cuerpo)
             if n:
                 log("arreglé %d orden(es) que llegaron a medias (la respuesta se había cortado)" % n)
@@ -861,6 +924,8 @@ class Manejador(BaseHTTPRequestHandler):
             cab["Content-Length"] = str(len(cuerpo))
         motor = http.client.HTTPConnection(HOST, PUERTO_MOTOR)   # sin tiempo límite: leer puede tardar minutos
         vigia = threading.Event()
+        if respuesta:
+            RESPONDIENDO.mas()
         try:
             motor.request(self.command, self.path, body=cuerpo, headers=cab)
             # Si quien pidió se va (cerró la página o tocó «parar»), se corta también con el motor,
@@ -898,6 +963,8 @@ class Manejador(BaseHTTPRequestHandler):
         finally:
             vigia.set()
             motor.close()
+            if respuesta:
+                RESPONDIENDO.menos()
 
     # -- trabajos de la Mac
 
@@ -1051,6 +1118,24 @@ class Servidor(ThreadingHTTPServer):
 
 TRABAJOS = {}
 TRABAJOS_CANDADO = threading.Lock()
+
+
+class Contador:
+    """Cuántas respuestas normales (sin trabajo de la Mac) están pasando ahora al motor."""
+    def __init__(self):
+        self.n = 0
+        self.candado = threading.Lock()
+
+    def mas(self):
+        with self.candado:
+            self.n += 1
+
+    def menos(self):
+        with self.candado:
+            self.n = max(0, self.n - 1)
+
+
+RESPONDIENDO = Contador()
 
 
 def trabajo_de(valor):

@@ -1,0 +1,159 @@
+#!/bin/bash
+# ia-modelo  Dice qué modelo usa la IA local, o la cambia de modelo.
+#
+#   ia-modelo                    dice cuál usa y cuáles hay
+#   ia-modelo qwen4              cambia a Qwen4-35B-A3B (si la IA está ocupada, no cambia nada)
+#   ia-modelo qwen3 --esperar    espera a que la IA termine lo que está haciendo y luego cambia
+#
+# Los dos modelos no caben juntos en la RAM, así que nunca están prendidos a la vez: apaga el que está
+# y después prende el otro. Lo demás es lo mismo con los dos (la página del iPhone por Tailscale, los
+# chats guardados en la Mac, los trabajos, las fotos, crear imágenes, Aider).
+#
+# No cambia nada mientras la IA responde, hace un trabajo en la Mac o tiene una ventana de Aider
+# abierta: cortaría lo que está haciendo. Para saberlo mira solo registros y conteos, nunca los chats.
+
+YO="$(readlink -f "${BASH_SOURCE[0]}")"
+RAIZ="$(cd "$(dirname "$YO")/.." && pwd -P)"
+source "$RAIZ/config.sh"
+source "$RAIZ/lib/comun.sh"
+
+MODELOS="qwen3 qwen4"
+DOMINIO="gui/$(id -u)"
+ESPERAR=0
+NUEVO=""
+for a in "$@"; do
+  case "$a" in
+    --esperar) ESPERAR=1 ;;
+    qwen3|qwen4) NUEVO="$a" ;;
+    -h|--help|ayuda) sed -n '2,13p' "$YO" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "No conozco «$a». Modelos: $MODELOS"; exit 2 ;;
+  esac
+done
+
+ia_preparar_carpetas
+nombre_de() { case "$1" in qwen4) echo "Qwen4-35B-A3B" ;; *) echo "Qwen3.8-27B" ;; esac; }
+
+# ¿Este modelo está instalado entero? (en otra copia de bash, con sus propios ajustes)
+instalado() {
+  IA_MODELO_ELEGIDO="$1" /bin/bash -c 'source "$0/config.sh"; source "$0/lib/comun.sh"; ia_comprobar_instalacion' "$RAIZ"
+}
+
+if [ -z "$NUEVO" ]; then
+  echo "La IA local usa: $(nombre_de "$IA_MODELO_ELEGIDO") ($IA_MODELO_ELEGIDO)"
+  for m in $MODELOS; do
+    if instalado "$m" >/dev/null 2>&1; then echo "  $m: instalado"; else echo "  $m: no está instalado entero"; fi
+  done
+  echo "Para cambiar: ia-modelo qwen3  o  ia-modelo qwen4"
+  exit 0
+fi
+
+if ! instalado "$NUEVO"; then
+  echo "$(nombre_de "$NUEVO") no está instalado entero (arriba lo que falta): no cambio nada."
+  exit 1
+fi
+
+# ¿El motor está contestando algo? Desde su último arranque: tareas empezadas y tareas terminadas.
+motor_ocupado() {
+  [ -n "$(ia_motores_vivos)" ] || return 1
+  awk '/^===== .* arranca el motor/ {e = 0; t = 0}
+       /processing task, is_child/ {e++}
+       /stop processing:/ {t++}
+       END {exit !(e > t)}' "$IA_LOGS/servidor.log" 2>/dev/null
+}
+
+# Qué tiene ocupada a la IA (vacío = nada).
+ocupada() {
+  local n p r
+  n="$(ia_sesiones_de_aider)"
+  [ "$n" -gt 0 ] && { echo "hay $n ventana(s) de Aider abiertas (ciérralas con /exit)"; return; }
+  p="$(ia_pagina_pid)"
+  if [ -n "$p" ] && ps -axo command= | /usr/bin/grep -qx "/usr/bin/caffeinate -i -w $p"; then
+    echo "está haciendo un trabajo en la Mac"; return
+  fi
+  if [ -n "$p" ]; then
+    r=$(printf 'Authorization: Bearer %s\n' "$(cat "$IA_CLAVE" 2>/dev/null)" \
+        | ia_curl -s -m 5 -H @- "http://127.0.0.1:$IA_PUERTO_PAGINA/ia-chats/estado" 2>/dev/null \
+        | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print(int(d.get("trabajos", 0)) + int(d.get("respondiendo", 0)))' 2>/dev/null)
+    [ -n "$r" ] && [ "$r" -gt 0 ] && { echo "está respondiendo desde la página"; return; }
+  fi
+  motor_ocupado && { echo "está respondiendo"; return; }
+}
+
+esperar_libre() {
+  local por avisado=0
+  while :; do
+    por="$(ocupada)"
+    [ -z "$por" ] && return 0
+    if [ "$ESPERAR" = 0 ]; then
+      echo "No cambio de modelo ahora: la IA $por."
+      echo "Para que cambie apenas termine: ia-modelo $NUEVO --esperar"
+      exit 1
+    fi
+    [ "$avisado" = 0 ] && echo "Espero: la IA $por. Cambio apenas termine (Ctrl+C para dejarlo)."
+    avisado=1
+    sleep 15
+  done
+}
+
+guardian_vivo() { [ -n "$(ia_iphone_pid)" ]; }
+servicio_cargado() { launchctl print "$DOMINIO/$IA_IPHONE_SERVICIO" >/dev/null 2>&1; }
+
+if [ "$NUEVO" = "$IA_MODELO_ELEGIDO" ]; then
+  P="$(ia_pid_servidor)"
+  if ! ia_servidor_vivo || ia_motor_al_dia "$P"; then
+    echo "Ya usa $(nombre_de "$NUEVO"): no hay nada que cambiar."
+    exit 0
+  fi
+fi
+
+esperar_libre
+
+# 1) Anotarlo (lo leen config.sh, el guardián del iPhone y las órdenes que se abran desde ahora).
+( umask 077; echo "$NUEVO" > "$IA_ESTADO/modelo.nuevo" ) && mv -f "$IA_ESTADO/modelo.nuevo" "$IA_ESTADO/modelo" \
+  || { echo "No pude anotar el modelo en $IA_ESTADO/modelo"; exit 1; }
+echo "Modelo: $(nombre_de "$NUEVO"). Apago el que estaba prendido…"
+
+# 2) Apagar lo que estaba prendido: el guardián del iPhone (apaga también el motor y la página) o el motor solo.
+ERA_SERVICIO=0; ERA_GUARDIAN=0
+servicio_cargado && ERA_SERVICIO=1
+if guardian_vivo; then
+  ERA_GUARDIAN=1
+  kill -TERM "$(ia_iphone_pid)" 2>/dev/null
+  for _ in $(seq 1 120); do guardian_vivo || break; sleep 0.5; done
+fi
+if [ -n "$(ia_motores_vivos)" ] && [ "$(ia_sesiones_de_aider)" -eq 0 ] && ia_candado_tomar; then
+  ia_servidor_parar
+  ia_parar_huerfanos
+  ia_candado_soltar
+fi
+for _ in $(seq 1 120); do [ -z "$(ia_motores_vivos)" ] && break; sleep 0.5; done
+if [ -n "$(ia_motores_vivos)" ]; then
+  echo "El motor anterior sigue vivo (pid $(ia_motores_vivos | tr '\n' ' ')): no prendo el otro para que no choquen."
+  echo "Apágalo con: ia-apagar   y luego vuelve a correr: ia-modelo $NUEVO"
+  exit 1
+fi
+echo "RAM libre: unos $(ia_ram_libre_gb) GB."
+
+# 3) Prender el nuevo como estaba el anterior.
+if [ "$ERA_SERVICIO" = 1 ]; then
+  launchctl kickstart "$DOMINIO/$IA_IPHONE_SERVICIO"
+elif [ "$ERA_GUARDIAN" = 1 ]; then
+  "$RAIZ/bin/ia-iphone" aqui >/dev/null
+else
+  echo "Listo. La próxima vez que abras ia (o el iPhone) usará $(nombre_de "$NUEVO")."
+  exit 0
+fi
+echo "Prendiendo $(nombre_de "$NUEVO") para el iPhone… (cargarlo tarda unos minutos)"
+for i in $(seq 1 120); do
+  P="$(ia_pid_servidor)"
+  if [ -n "$P" ] && ia_servidor_vivo; then
+    C=$(ia_curl -s -o /dev/null -w '%{http_code}' -m 3 "$(ia_url /health)")
+    if [ "$C" = "200" ]; then
+      echo "Listo: la IA usa $(nombre_de "$NUEVO") (motor $P). Desde el iPhone, recarga la página."
+      exit 0
+    fi
+  fi
+  sleep 5
+done
+echo "Sigue cargando (o no arrancó). Mira: ia-estado   y   $IA_LOGS/iphone.log"
+exit 1
