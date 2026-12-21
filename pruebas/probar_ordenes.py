@@ -33,6 +33,7 @@ MOTOR = str(RAIZ / "motor") + "/"     # cualquier motor/<versión>/llama-server 
 NOMBRE_AIDER, MODELO = subprocess.run(
     ["/bin/bash", "-c", 'source "$0/config.sh"; printf "%s\\n%s\\n" "$IA_AIDER_NOMBRE" "$IA_MODELO"', str(RAIZ)],
     capture_output=True, text=True).stdout.split("\n")[:2]
+SIN_PENSAR = "off" if NOMBRE_AIDER == "qwen4" else "none"   # cómo se le dice «no pienses» a cada modelo
 PUERTO = 18080
 CLAVE = (RAIZ / "estado" / "clave").read_text().strip()
 RESULTADOS = []
@@ -668,7 +669,7 @@ def p_iphone():
         duerme = esperar(lambda: ram_motor_gb() < 3, 120)
         c, _, cuerpo = http("/v1/chat/completions", clave=corta, metodo="POST", cuerpo={
             "messages": [{"role": "user", "content": "¿Cuánto es 30+31? Responde solo el número."}],
-            "reasoning_effort": "none", "max_tokens": 20})
+            "reasoning_effort": SIN_PENSAR, "max_tokens": 20})
         contesta = c == 200 and "61" in cuerpo
         # Una ventana de ia usa el mismo motor; al cerrarla, el motor sigue para el iPhone.
         t, abre = abrir_ia(CARPETA)

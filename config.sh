@@ -27,7 +27,7 @@ case "$IA_MODELO_ELEGIDO" in
     ;;
   *)
     IA_MODELO_ELEGIDO="qwen3"
-    IA_MOTOR="$IA_RAIZ/motor/actual/llama-server"      # llama.cpp oficial (b12292)
+    IA_MOTOR="$IA_RAIZ/motor/llama-b12292/llama-server"   # llama.cpp oficial (b12292)
     IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
     IA_MODELO_ARCHIVOS="$IA_MODELO"
     IA_ALIAS="qwen3.8"
