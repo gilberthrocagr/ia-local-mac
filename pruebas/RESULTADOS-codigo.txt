@@ -12,3 +12,10 @@ PASA a la primera t4-javascript (ia): tests 1/4 -> 4/4 en 85 s; código 0; commi
 PASA a la primera t5-profundo (ia-profundo): tests 0/7 -> 7/7 en 499 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
 5 de 5 tareas resueltas, 5 a la primera (2026-11-11 22:54)
 
+PASA a la primera t1-error-de-borde (ia): tests 3/7 -> 7/7 en 25 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
+PASA a la primera t2-reglas-de-tarifa (ia): tests 0/28 -> 28/28 en 125 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
+PASA a la primera t3-varios-archivos (ia): tests 0/1 -> 10/10 en 33 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
+PASA a la primera t4-javascript (ia): tests 1/4 -> 4/4 en 37 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
+PASA a la primera t5-profundo (ia-profundo): tests 0/7 -> 7/7 en 380 s; código 0; commits 1; .gitignore intacto si; tests sin tocar si; .aider en git status 0
+5 de 5 tareas resueltas, 5 a la primera (2026-12-21 05:15)
+
