@@ -170,6 +170,12 @@ class Motor(BaseHTTPRequestHandler):
                       trozo({"tool_calls": [{"index": 0, "id": "g-%d" % hechas, "type": "function",
                                              "function": {"name": "exec_shell_command", "arguments": args}}]}),
                       trozo({}, "tool_calls")]
+        elif "muchos pasos" in pedido_u and hechas < 105:   # más que el tope viejo de 100
+            args = json.dumps({"command": "echo paso-%d" % (hechas + 1)})
+            partes = [trozo({"role": "assistant", "content": None}),
+                      trozo({"tool_calls": [{"index": 0, "id": "p-%d" % hechas, "type": "function",
+                                             "function": {"name": "exec_shell_command", "arguments": args}}]}),
+                      trozo({}, "tool_calls")]
         elif ultimo["role"] == "tool":
             partes = [trozo({"role": "assistant", "content": None}), trozo({"reasoning_content": "ya tengo el resultado"}),
                       trozo({"content": "Listo: "}), trozo({"content": ultimo["content"].splitlines()[0]}),
@@ -773,6 +779,16 @@ def main():
                st == 200 and texto8.count("Ejecuta") == 6 and "Listo:" in texto8 and recortados
                and len([m for m in ultimo8 if m.get("role") == "tool"]) == 6
                and ultimo8[-1]["content"] == GRANDE and "recorté" in registro, "%d pedidos con recorte" % len(recortados))
+
+        # sin tope de pasos (por defecto): un trabajo de 105 pasos seguidos llega al final
+        antes = len(PEDIDOS)
+        st, datos10 = pedir(pp, "POST", "/v1/chat/completions",
+                            {"stream": True, "tools": HERR, "messages": [{"role": "user", "content": "muchos pasos"}]},
+                            cab={"X-Conversation-Id": "chat-t10::falso"})
+        texto10 = texto_de(leer_sse(datos10)[0])
+        prueba("sin tope: un trabajo de 105 pasos seguidos termina (antes se paraba en 100)",
+               st == 200 and texto10.count("Ejecuta") == 105 and "Listo:" in texto10 and "Paré" not in texto10
+               and len(PEDIDOS) - antes == 106, "%d órdenes, %d pedidos" % (texto10.count("Ejecuta"), len(PEDIDOS) - antes))
 
         # el chat siguiente: ese trabajo va resumido (no cabe entero); uno chico, entero
         st, d1 = pedir(pp, "GET", "/v1/stream?conv_id=chat-t1&from=0")

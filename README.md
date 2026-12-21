@@ -136,6 +136,9 @@ mismo chat todo lo que hizo y le das la siguiente orden.
   resultado (▶ Ejecuta, 📄 Lee, ✏️ Edita…). Lo que piensa va en «Reasoning».
 - No pregunta antes de cada orden («Allow»): hace todo sola, también borrar o cambiar archivos.
 - El botón de parar de la página también para el trabajo en la Mac.
+- No tiene tope de pasos: sigue hasta terminar, aunque haga cientos de órdenes, y solo se para
+  con ese botón. Para ponerle uno: `IA_TRABAJO_PASOS=100` en `config.sh` y `ia-iphone activar`
+  (al llegar ahí se para y le escribes «sigue»).
 - Si le escribes mientras trabaja, no se corta: termina primero y después atiende tu mensaje.
   Si la página está mirando el trabajo, tu mensaje queda en gris y se manda solo al terminar; si
   no, la respuesta empieza con «⏳ Termino lo anterior y sigo con esto». Para que tu mensaje pare

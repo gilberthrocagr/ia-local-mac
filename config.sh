@@ -115,6 +115,9 @@ IA_TRABAJOS="${IA_TRABAJOS:-si}"
 # Si le escribes mientras la Mac trabaja en ese chat, termina primero y después atiende tu mensaje.
 # "no" = tu mensaje para lo que estaba haciendo, como antes.
 IA_TRABAJO_ESPERA="${IA_TRABAJO_ESPERA:-si}"
+# Cuántos pasos seguidos puede hacer un trabajo. 0 = sin tope: sigue hasta terminar (lo paras con ■).
+# Un número = se para al llegar ahí y le escribes «sigue» (hasta el 21-dic-2026 eran 100).
+IA_TRABAJO_PASOS="${IA_TRABAJO_PASOS:-0}"
 # Fotos: la IA mira las imágenes que le mandas (la parte de vista del modelo, 0,93 GB). Cada foto
 # se reduce a lo sumo a IA_VISTA_TOKENS (medido: una foto de 1024×1024 con su pregunta, 18 s). "no" = sin vista.
 IA_VISTA="${IA_VISTA:-si}"

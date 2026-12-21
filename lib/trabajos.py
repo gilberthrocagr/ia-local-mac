@@ -15,6 +15,7 @@
 # Solo usa lo que trae Python. Escrito para el python3 de macOS (3.9).
 
 import http.client
+import itertools
 import json
 import os
 import socket
@@ -24,7 +25,9 @@ import time
 
 import imagenes  # noqa: E402  (lib/imagenes.py: la orden «generar_imagen»)
 
-MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 100)   # como «Agentic turns» de la página
+# Pasos seguidos de un trabajo (cada paso: la IA piensa y pide órdenes). 0 = sin tope: sigue hasta
+# terminar y solo se para con ■. Un número = se para al llegar ahí (antes eran 100).
+MAX_PASOS = int(os.environ.get("IA_TRABAJO_PASOS") or 0)
 GUARDAR_SEGUNDOS = 2 * 3600     # cuánto se guarda la respuesta de un trabajo terminado para retomarla
 PING = b": ping\n\n"            # la página ignora estas líneas; mantienen viva la conexión
 ESPERA = "⏳ Termino lo anterior y sigo con esto.\n\n"   # un mensaje que llegó mientras trabajaba
@@ -568,7 +571,7 @@ class Trabajo:
         try:
             self.esperar_anterior()
             mensajes = list(self.cuerpo.get("messages") or [])
-            for paso in range(MAX_PASOS):
+            for paso in (range(MAX_PASOS) if MAX_PASOS > 0 else itertools.count()):
                 mensajes = self.caber(mensajes)
                 mensaje, ordenes, final = self.turno(mensajes, paso)
                 if mensaje is None:
