@@ -247,6 +247,7 @@ python3 pruebas/probar_ordenes.py   # las órdenes: prender, compartir, apagar, 
 python3 pruebas/probar_chats.py    # los chats, fotos e imágenes en la Mac (sin el modelo)
 pruebas/probar-codigo.sh            # 5 tareas de programación con sus tests
 pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
+python3 pruebas/en-vivo.py          # como el iPhone, por Tailscale: seguridad, chat, foto y trabajo
 ```
 
 ## Licencias

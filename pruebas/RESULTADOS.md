@@ -24,6 +24,10 @@ cerradura de pines con ganzúa); pide órdenes con `tool_calls` bien formadas; v
 ícono de la Calculadora); un trabajo por la página (como el iPhone) ejecutó `sw_vers` y `find` en la
 Mac y contestó bien; por Tailscale la página da 200, sin clave 401, y el modelo sale como `muse`.
 
+Como el iPhone (`pruebas/en-vivo.py`, por Tailscale con la clave corta): sin clave y con una clave
+falsa, 401; chat en 20-23 s; foto en 43-68 s; un trabajo con `date` y `df` en 41-49 s; una imagen
+de 1536×1024 en 4 min 17 s (Qwen4: unos 2 min), que se descarga por Tailscale.
+
 Ojo: su plantilla da error con cualquier nivel de pensar que no sea `low`, `medium`, `high` o
 `xhigh` (no hay `off`), y sin decirle nada piensa `xhigh`: el motor lleva `--reasoning-effort high`.
 
