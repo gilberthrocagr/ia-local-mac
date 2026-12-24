@@ -8,14 +8,20 @@ desde el iPhone con su página de chat ([Desde el iPhone](#desde-el-iphone)).
 > y una GPU **NVIDIA**? La versión hermana está en
 > [ia-local-all-in-one](https://github.com/gilberthrocagr/ia-local-all-in-one).
 
-- **Modelo:** [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (Alibaba, diciembre de 2026,
-  licencia Apache 2.0), versión Q8_0 de [ggml-org](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF)
-  (49 GB en disco, unos 40 GB en la RAM). Por cada palabra solo trabaja una parte del modelo (3 mil
-  millones de 35 mil): por eso va de 2 a 4 veces más rápido que el anterior, Qwen3.8-27B.
+- **Modelo (desde el 24-dic-2026):** [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B)
+  (Meta, diciembre de 2026, licencia Apache 2.0) en su versión **sin filtros** de
+  [AtomicChat](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF), Q6_K
+  (22,9 GB, más su ayudante DFlash2 de 3 GB y su vista de 3,9 GB; 30 GB en la RAM). Según las
+  pruebas de Meta resuelve más tareas sola que Qwen4 (Terminal-Bench 34,9 contra 21,2) y gasta unas
+  3 veces menos palabras en cada una. Todo el modelo trabaja en cada palabra, así que escribe más
+  lento que Qwen4: de 15 a 19 tokens por segundo (Qwen4: 28 a 50) y lee unos 75 (Qwen4: 490). **Sin filtros** quiere decir que casi nunca se niega: tampoco a
+  un comando peligroso en tu Mac, así que revisa lo que te pide ejecutar.
+- Antes: [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) (21 al 24-dic) y Qwen3.8-27B.
+  Se borraron el 24-dic para liberar disco (78 GB); `IA_MODELO_ELEGIDO=qwen4 ./instalar.sh` vuelve a bajar Qwen4.
 - **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp) oficial para Mac (b13559), en la GPU.
 - **Programa:** Aider 0.86.2, en la Terminal.
-- Probado en una MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB) con macOS 27: 5 de 5 tareas de
-  programación a la primera en 10 minutos (con Qwen3.8, 22), sus respuestas largas en español sin
+- Probado en una MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB) con macOS 27: con Muse, 5 de 5 tareas de
+  programación a la primera en 17 minutos (con Qwen4, 10; con Qwen3.8, 22). Con Qwen4: sus respuestas largas en español sin
   repetir palabras (hasta 59 mil tokens de conversación) y las pruebas de las órdenes y de los chats.
   Todo en [pruebas/RESULTADOS.md](pruebas/RESULTADOS.md).
 
@@ -36,7 +42,7 @@ cambia tus archivos. Para salir: `/exit`.
 | `ia-estado` | Dice si está prendida, cuánta RAM ocupa y cuántas ventanas la usan. |
 | `ia-apagar` | La apaga a la fuerza si algo se quedó trabado. |
 | `ia-iphone` | Para usarla desde el iPhone: `activar`, `aqui`, `desactivar`, `clave`. Ver abajo. |
-| `ia-modelo` | Cambia de modelo: `ia-modelo qwen4` o `ia-modelo qwen3` (si lo instalaste). Espera a que no esté trabajando. |
+| `ia-modelo` | Cambia de modelo: `ia-modelo muse`, `ia-modelo qwen4` o `ia-modelo qwen3` (si lo instalaste). Espera a que no esté trabajando. |
 
 Lo que pongas después de `ia` va a Aider. Por ejemplo `ia tarifa.py` abre Aider con ese
 archivo ya añadido. Dentro de Aider: `/add archivo` añade uno, `/run pytest` ejecuta algo y
@@ -181,9 +187,9 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 
 ## La RAM
 
-- **Abierta ocupa unos 40 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
+- **Abierta ocupa unos 30 GB** de los 64 (queda fijada en la RAM para que no se congele). Cerrada, **nada**.
 - Lee de una vez hasta **262 mil tokens** (`IA_CONTEXTO` en `config.sh`). El modelo aguanta un
-  millón, pero serían unos 12 GB más de RAM. Por respuesta no hay tope: ni en lo que escribe ni
+  millón, pero serían unos 5,5 GB más de RAM y leerlo entero tardaría horas. Por respuesta no hay tope: ni en lo que escribe ni
   en lo que piensa.
 - Se apaga sola al salir de Aider de cualquier forma: `/exit`, Ctrl+C dos veces seguidas, o cerrando la
   ventana de la Terminal. Si tienes dos ventanas con `ia`, las dos usan el mismo modelo (no
@@ -204,11 +210,12 @@ mismo chat todo lo que hizo y le das la siguiente orden.
 
 ## Avisos
 
-- **Va más lenta que una IA en la nube:** escribe de 27 a 50 tokens por segundo (un token es un
-  trozo de palabra) y lee unos 490 por segundo. Antes de responder piensa. En las pruebas, un
-  arreglo pequeño tardó 25 s, uno con muchas reglas 2 minutos y el problema más difícil con
-  `ia-profundo` unos 6. Cuando termina, la Mac te avisa.
-- **Palabras en chino:** Qwen4 a veces colaba una palabra en chino en una respuesta larga en español
+- **Va más lenta que una IA en la nube:** con Muse escribe de 15 a 19 tokens por segundo (un token
+  es un trozo de palabra) y lee unos 75 por segundo: un chat de 30 mil tokens que tenga que leer
+  de nuevo tarda unos 7 minutos (lo normal es que lo recuerde y solo lea lo nuevo). Antes de
+  responder piensa. En las pruebas, un arreglo pequeño tardó 81 s, uno con muchas reglas 3 minutos
+  y el problema más difícil con `ia-profundo` unos 6. Cuando termina, la Mac te avisa.
+- **Palabras en chino** (solo con Qwen4; con Muse va apagado): Qwen4 a veces colaba una palabra en chino en una respuesta larga en español
   (3 de 10 con más de 35 mil tokens de conversación). La página le castiga las letras chinas,
   japonesas y coreanas (`IA_SIN_CJK` en `config.sh`): ya no se cuelan (0 de 10), y si le pides
   chino a propósito lo escribe. En Aider (la Terminal) no va: ahí cargaría 2 s más lento.
@@ -223,7 +230,7 @@ git clone https://github.com/gilberthrocagr/ia-local-mac.git ~/proyectos/ia-loca
 ~/proyectos/ia-local-mac/instalar.sh
 ```
 
-Baja el motor y el modelo (~52 GB), la vista y lo de crear imágenes (~12 GB) comprobando sus huellas, instala Aider con
+Baja el motor y el modelo (~30 GB), la vista y lo de crear imágenes (~12 GB) comprobando sus huellas, instala Aider con
 [uv](https://docs.astral.sh/uv/) (`brew install uv` si no lo tienes) y deja las órdenes en
 `~/.local/bin`. Si la descarga se corta, vuelve a ejecutarlo y sigue donde iba.
 
@@ -231,7 +238,7 @@ Baja el motor y el modelo (~52 GB), la vista y lo de crear imágenes (~12 GB) co
 
 Están en [config.sh](config.sh), con lo medido al lado. Cualquiera se puede cambiar para una
 sola vez poniéndolo delante de la orden, por ejemplo `IA_REPOSO_SEGUNDOS=60 ia`. Los de Aider
-(cuánto piensa cada orden, el muestreo de la ficha oficial) están en [aider/ajustes-qwen4.yml](aider/ajustes-qwen4.yml) (Qwen4) y [aider/ajustes-qwen3.yml](aider/ajustes-qwen3.yml) (Qwen3).
+(cuánto piensa cada orden, el muestreo de la ficha oficial) están en [aider/ajustes-muse.yml](aider/ajustes-muse.yml) (Muse), [aider/ajustes-qwen4.yml](aider/ajustes-qwen4.yml) (Qwen4) y [aider/ajustes-qwen3.yml](aider/ajustes-qwen3.yml) (Qwen3).
 
 ## Pruebas
 
@@ -244,6 +251,6 @@ pruebas/medir-velocidad.sh          # velocidad con distintos ajustes
 
 ## Licencias
 
-Este repositorio: MIT. Lo que instala tiene la suya: llama.cpp (MIT), Qwen4-35B-A3B (Apache 2.0),
+Este repositorio: MIT. Lo que instala tiene la suya: llama.cpp (MIT), Muse Glimmer 1.5 30B (Apache 2.0),
 Aider (Apache 2.0), stable-diffusion.cpp (MIT), FLUX 3 Image Klein (FLUX Kommunity License),
 Qwen3-VL-4B (Apache 2.0) y el VAE de FLUX.2 (Apache 2.0).

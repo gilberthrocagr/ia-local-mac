@@ -6,26 +6,20 @@
 
 IA_RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
-# ---------- Qué modelo usa (lo cambia «ia-modelo qwen3|qwen4»; queda en estado/modelo; si no, Qwen4) ----------
-# Los dos no caben juntos en la RAM: nunca se prenden a la vez (ia-modelo apaga uno antes de prender
+# ---------- Qué modelo usa (lo cambia «ia-modelo muse|qwen4|qwen3»; queda en estado/modelo; si no, Muse) ----------
+# Dos no caben juntos en la RAM: nunca se prenden a la vez (ia-modelo apaga uno antes de prender
 # el otro). La página del iPhone, los chats, los trabajos, las fotos y las imágenes son los mismos.
+# Desde el 24-dic-2026 solo está instalado Muse: Qwen4 y Qwen3.8 se borraron ese día para liberar
+# disco. Se vuelven a bajar con «IA_MODELO_ELEGIDO=qwen4 ./instalar.sh» (o qwen3).
 IA_MODELO_ELEGIDO="${IA_MODELO_ELEGIDO:-$(cat "$IA_RAIZ/estado/modelo" 2>/dev/null)}"
+# Lo que cambia de un modelo a otro (cada caso de abajo lo pisa si hace falta).
+IA_ADELANTO_DEL_MODELO="draft-mtp"      # cómo adelanta palabras (--spec-type)
+IA_TOP_K_DEL_MODELO=20                  # el muestreo de su ficha
+IA_PENSAR_DEL_MODELO=""                 # cuánto piensa si el pedido no lo dice (vacío: lo que traiga el modelo)
+IA_VISTA_MIN_DEL_MODELO=1024            # tokens mínimos por foto (vacío: sin mínimo)
+IA_SIN_CJK_DEL_MODELO="si"              # castigar las palabras chinas (lib/sin_cjk.py)
 case "$IA_MODELO_ELEGIDO" in
-  qwen3)   # el anterior (Qwen3.8-27B): solo si se instala a propósito
-    IA_MOTOR="$IA_RAIZ/motor/llama-b12292/llama-server"   # llama.cpp oficial (b12292)
-    IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
-    IA_MODELO_ARCHIVOS="$IA_MODELO"
-    IA_ALIAS="qwen3.8"
-    IA_MTP_MODELO=""                                    # sus capas MTP vienen dentro del modelo
-    IA_MODELO_VISTA="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
-    IA_AIDER_NOMBRE="qwen3.8"
-    IA_RAM_DEL_MODELO=36
-    IA_MTP_N_DEL_MODELO=4       # medido: ver «Velocidad» más abajo
-    IA_UBATCH_DEL_MODELO=512
-    IA_CONTEXTO_DEL_MODELO=131072
-    ;;
-  *)   # Qwen4: el de siempre desde el 21-dic-2026
-    IA_MODELO_ELEGIDO="qwen4"
+  qwen4)   # Qwen4-35B-A3B: el de siempre del 21 al 24-dic-2026
     # Qwen4-35B-A3B Q8_0 de ggml-org (MoE: 3B activos por palabra; ~4 veces más rápido que el 27B).
     # Tres partes (49 GB en disco), pero su tabla de 11,5 GB (per_layer_token_embd) se lee del disco
     # a demanda: en la RAM ocupa ~38 GB. instalar.sh la pone al final de la parte 2: si no, al fijar el
@@ -42,6 +36,47 @@ case "$IA_MODELO_ELEGIDO" in
     IA_UBATCH_DEL_MODELO=2048
     # Lo que lee de una vez. El modelo aguanta 1.048.576, pero eso son unos 12 GB más de RAM: no cabe.
     # 262.144 = unos 1,7 GB más que 131.072 (calculado: 10 de sus 40 capas guardan cada token).
+    IA_CONTEXTO_DEL_MODELO=262144
+    ;;
+  qwen3)   # el anterior (Qwen3.8-27B): solo si se instala a propósito
+    IA_MOTOR="$IA_RAIZ/motor/llama-b12292/llama-server"   # llama.cpp oficial (b12292)
+    IA_MODELO="$IA_RAIZ/modelos/Qwen3.8-27B-Q8_0.gguf"  # 29,1 GB, trae las capas MTP
+    IA_MODELO_ARCHIVOS="$IA_MODELO"
+    IA_ALIAS="qwen3.8"
+    IA_MTP_MODELO=""                                    # sus capas MTP vienen dentro del modelo
+    IA_MODELO_VISTA="$IA_RAIZ/modelos/mmproj-Qwen3.8-27B-f16.gguf"  # f16: el M1 no hace bf16 de forma nativa
+    IA_AIDER_NOMBRE="qwen3.8"
+    IA_RAM_DEL_MODELO=36
+    IA_MTP_N_DEL_MODELO=4       # medido: ver «Velocidad» más abajo
+    IA_UBATCH_DEL_MODELO=512
+    IA_CONTEXTO_DEL_MODELO=131072
+    ;;
+  *)   # Muse: el de siempre desde el 24-dic-2026
+    IA_MODELO_ELEGIDO="muse"
+    # Muse Glimmer 1.5 30B de Meta (18-dic-2026), versión sin filtros de AtomicChat (Q6_K, 22,9 GB):
+    # todo el modelo trabaja en cada palabra (no es MoE), así que escribe más lento que Qwen4, pero
+    # resuelve más tareas solo y gasta unas 3 veces menos palabras en cada una.
+    IA_MOTOR="$IA_RAIZ/motor/llama-b13559/llama-server"   # b13559 ya trae muse-glimmer y DFlash2
+    IA_MODELO="$IA_RAIZ/modelos/muse/Muse-Glimmer-1.5-30B-Uncensored-Q6_K.gguf"
+    IA_MODELO_ARCHIVOS="$IA_MODELO"
+    IA_ALIAS="muse"
+    # Adelanta palabras con su ayudante DFlash2 (2,96 GB, el original de Meta: la ficha de AtomicChat
+    # lo recomienda para la versión sin filtros).
+    IA_MTP_MODELO="$IA_RAIZ/modelos/muse/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf"
+    IA_ADELANTO_DEL_MODELO="draft-dflash2"
+    IA_MODELO_VISTA="$IA_RAIZ/modelos/muse/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf"   # f16: el M1 no hace bf16
+    IA_VISTA_MIN_DEL_MODELO=""
+    IA_AIDER_NOMBRE="muse"
+    IA_TOP_K_DEL_MODELO=64      # la ficha de Meta: temperature 1.0, top_p 0.95, top_k 64
+    # Su ficha trae «xhigh» si no se le dice nada: en el chat del iPhone eso es mucho pensar. «high» es
+    # lo que Meta pide para programar y trabajar solo; ia-profundo le pide «xhigh».
+    IA_PENSAR_DEL_MODELO="high"
+    IA_SIN_CJK_DEL_MODELO="no"  # lo de las palabras chinas era cosa de Qwen4
+    IA_RAM_DEL_MODELO=32      # medido: 29,8 GB prendido (modelo, ayudante, vista y contexto)
+    IA_MTP_N_DEL_MODELO=4       # medido el 24-dic: 4 va mejor que los 15 de la ficha (ver «Velocidad»)
+    IA_UBATCH_DEL_MODELO=512
+    # Solo 13 de sus 52 capas guardan cada token (las otras 39 miran 2.048 hacia atrás): 262.144 tokens
+    # son ~1,9 GB de RAM (calculado: 13 capas × 2 cabezas × 128 × 2, en q8_0).
     IA_CONTEXTO_DEL_MODELO=262144
     ;;
 esac
@@ -69,8 +104,14 @@ IA_CLAVE="$IA_ESTADO/clave"
 #            leer un texto largo (12.000 tokens): 100-110 por segundo; lote 2048 no lo mejora.
 #   Qwen4:   MTP 3: 38-39 · MTP 4: 35-36 · MTP 5: 33,2 · MTP 6: 28,7
 #            leer: lote 512: 450-455 por segundo · lote 1024 o 2048: 491-492 (la misma RAM).
+#   Muse:    sin DFlash2: 11,1 · DFlash2 3: 14,1 · 4: 18,8 · 5: 17,0 · 6: 17,1 · 8: 15,1 · 15: 16,9
+#            (texto en español: sin 10,7 · 4: 15,2 · 15: 12,3)
+#            leer un texto largo (8.771 tokens): 75 por segundo, con o sin DFlash2; lote 2048: 66.
 IA_MTP="${IA_MTP:-si}"                  # adelanta palabras con las capas MTP del modelo
 IA_MTP_N="${IA_MTP_N:-$IA_MTP_N_DEL_MODELO}"      # cuántas adelanta
+IA_ADELANTO="${IA_ADELANTO:-$IA_ADELANTO_DEL_MODELO}"   # con qué: draft-mtp (Qwen) o draft-dflash2 (Muse)
+IA_TOP_K="${IA_TOP_K:-$IA_TOP_K_DEL_MODELO}"
+IA_PENSAR="${IA_PENSAR-$IA_PENSAR_DEL_MODELO}"   # low, medium, high, xhigh (vacío: lo del modelo)
 IA_UBATCH="${IA_UBATCH:-$IA_UBATCH_DEL_MODELO}"   # tamaño de lote al leer textos largos
 IA_CACHE_K="${IA_CACHE_K:-q8_0}"
 IA_CACHE_V="${IA_CACHE_V:-q8_0}"
@@ -79,7 +120,7 @@ IA_CACHE_V="${IA_CACHE_V:-q8_0}"
 # tokens de conversación). «si»: la página le castiga al motor las ~66 mil palabras con letras chinas,
 # japonesas o coreanas en cada respuesta del iPhone y de los trabajos (ver lib/sin_cjk.py).
 # Castigo -5: ya no se cuela y, si le pides chino, lo escribe; con -10 o más (o -inf) se traba al pedírselo.
-IA_SIN_CJK="${IA_SIN_CJK:-si}"
+IA_SIN_CJK="${IA_SIN_CJK:-$IA_SIN_CJK_DEL_MODELO}"
 IA_SIN_CJK_CASTIGO="${IA_SIN_CJK_CASTIGO:--5}"
 
 # Si nadie le pide nada en este tiempo, el motor suelta el modelo de la RAM y lo vuelve a
@@ -128,7 +169,7 @@ IA_VISTA="${IA_VISTA:-si}"
 IA_VISTA_MMPROJ="$IA_MODELO_VISTA"                  # la de cada modelo (arriba)
 IA_VISTA_TOKENS="${IA_VISTA_TOKENS:-2048}"
 # Y al menos 1024 por imagen: lo pide el motor para los modelos Qwen-VL (si no, ve peor las fotos chicas).
-IA_VISTA_TOKENS_MIN="${IA_VISTA_TOKENS_MIN:-1024}"
+IA_VISTA_TOKENS_MIN="${IA_VISTA_TOKENS_MIN-$IA_VISTA_MIN_DEL_MODELO}"   # vacío: sin mínimo (Muse)
 # Crear imágenes: la orden «generar_imagen» (lib/imagenes.py), con stable-diffusion.cpp y FLUX 3 Image
 # Klein (licencia FLUX Kommunity: personal, y comercial gratis por debajo de 5 M$ al año). El programa
 # se abre solo para cada imagen (~11 GB mientras dibuja) y tarda unos 2 min. "no" = sin imágenes.

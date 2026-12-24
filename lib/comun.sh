@@ -158,7 +158,7 @@ ia_servidor_arrancar() {
          -ctk "$IA_CACHE_K" -ctv "$IA_CACHE_V"
          -b 2048 -ub "$IA_UBATCH"
          --jinja --reasoning-budget -1
-         --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0
+         --temp 1.0 --top-p 0.95 --top-k "$IA_TOP_K" --min-p 0
          --no-slots --no-ui-mcp-proxy --no-agent
          --api-key-file "$IA_CLAVES_MOTOR"
          --cors-origins "http://$IA_HOST:$IA_PUERTO"
@@ -173,15 +173,18 @@ ia_servidor_arrancar() {
   if [ -n "$IA_HERRAMIENTAS" ]; then
     args=( "${args[@]}" --tools "$IA_HERRAMIENTAS" )
   fi
+  # Cuánto piensa si el pedido no lo dice (Muse: «high»; vacío: lo que traiga el modelo).
+  if [ -n "$IA_PENSAR" ]; then args=( "${args[@]}" --reasoning-effort "$IA_PENSAR" ); fi
   if [ "$IA_MTP" = "si" ]; then
-    args=( "${args[@]}" --spec-type draft-mtp --spec-draft-n-max "$IA_MTP_N" )
-    # Qwen4 trae sus capas MTP en un archivo aparte; Qwen3 las lleva dentro.
+    args=( "${args[@]}" --spec-type "$IA_ADELANTO" --spec-draft-n-max "$IA_MTP_N" )
+    # Muse adelanta con su ayudante DFlash2 y Qwen4 con sus capas MTP, los dos en un archivo aparte;
+    # Qwen3 las lleva dentro.
     [ -n "$IA_MTP_MODELO" ] && args=( "${args[@]}" --spec-draft-model "$IA_MTP_MODELO" )
   fi
   # La vista (fotos). Con un tope por imagen: sin él, una foto de 12 MP serían ~12 mil tokens (~2 min).
   if ia_vista_lista; then
-    args=( "${args[@]}" --mmproj "$IA_VISTA_MMPROJ" --image-max-tokens "$IA_VISTA_TOKENS"
-           --image-min-tokens "$IA_VISTA_TOKENS_MIN" )
+    args=( "${args[@]}" --mmproj "$IA_VISTA_MMPROJ" --image-max-tokens "$IA_VISTA_TOKENS" )
+    if [ -n "$IA_VISTA_TOKENS_MIN" ]; then args=( "${args[@]}" --image-min-tokens "$IA_VISTA_TOKENS_MIN" ); fi
   fi
   # El motor acepta las dos claves (una por línea): la larga de Aider y, si existe, la del iPhone.
   ( umask 077

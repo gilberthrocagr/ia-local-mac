@@ -1,5 +1,32 @@
 # Resultados de las pruebas
 
+## Muse Glimmer 1.5 30B sin filtros (24 de diciembre de 2026)
+
+La versión sin filtros de AtomicChat (Q6_K, 22,9 GB) con su ayudante DFlash2 (Q8_0, 2,96 GB) y su
+vista (F16, 3,85 GB), en la misma MacBook Pro M1 Max. Desde este día es el único modelo instalado.
+
+| Prueba | Muse | Qwen4 (21-dic) |
+|---|---|---|
+| Programación (`probar-codigo.sh`) | 5 de 5 a la primera en 17 min (81 + 187 + 265 + 128 + 372 s) | 5 de 5 en 10 min |
+| Las órdenes (`probar_ordenes.py`) | 25 de 25 | 25 de 25 |
+| Los chats (`probar_chats.py`, sin el modelo) | 88 de 88 | 87 de 87 |
+| RAM prendida | 29,7-30,3 GB | 38-44 GB |
+| Escribe código (tokens por segundo) | 18,8 con DFlash2 4 (sin él: 11,1) | 38-39 |
+| Escribe texto en español | 15,2 con DFlash2 4 (sin él: 10,7) | 28-50 |
+| Lee un texto largo (8.771 tokens) | 75 por segundo | 490 |
+
+DFlash2, palabras adelantadas (escribir código / texto): 3: 14,1 / 12,6 · **4: 18,8 / 15,2** ·
+5: 17,0 / 14,2 · 6: 17,1 / 14,2 · 8: 15,1 / 11,9 · 15 (lo de la ficha): 16,9 / 12,3. Leer no cambia
+con o sin DFlash2 (75); con lote 2048, 66.
+
+A mano, con el motor de verdad: contesta en español; sin filtros (explicó paso a paso cómo abrir una
+cerradura de pines con ganzúa); pide órdenes con `tool_calls` bien formadas; ve fotos (reconoció el
+ícono de la Calculadora); un trabajo por la página (como el iPhone) ejecutó `sw_vers` y `find` en la
+Mac y contestó bien; por Tailscale la página da 200, sin clave 401, y el modelo sale como `muse`.
+
+Ojo: su plantilla da error con cualquier nivel de pensar que no sea `low`, `medium`, `high` o
+`xhigh` (no hay `off`), y sin decirle nada piensa `xhigh`: el motor lleva `--reasoning-effort high`.
+
 ## Qwen4-35B-A3B (21 de diciembre de 2026)
 
 MacBook Pro M1 Max (GPU de 24 núcleos, 64 GB), macOS 27. llama.cpp b13559, Qwen4-35B-A3B Q8_0

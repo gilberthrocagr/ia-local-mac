@@ -48,7 +48,7 @@ for V in $LISTA; do
   # shellcheck disable=SC2086
   # Qwen4 trae sus capas MTP en un archivo aparte (en la etiqueta sin la ruta, que lleva tu usuario).
   ETIQUETA="$ARGS"
-  case "$ARGS" in *draft-mtp*) [ -n "$IA_MTP_MODELO" ] && ARGS="$ARGS --spec-draft-model $IA_MTP_MODELO" && ETIQUETA="$ETIQUETA (+ su MTP aparte)" ;; esac
+  case "$ARGS" in *draft-mtp*|*draft-dflash*) [ -n "$IA_MTP_MODELO" ] && ARGS="$ARGS --spec-draft-model $IA_MTP_MODELO" && ETIQUETA="$ETIQUETA (+ su MTP aparte)" ;; esac
   "$IA_MOTOR" -m "$IA_MODELO" -a "$IA_ALIAS" --host 127.0.0.1 --port $PUERTO \
     -c "$IA_CONTEXTO" -np 1 -ngl 99 -fa on -b 2048 $ARGS \
     --jinja --no-webui --api-key "$CLAVE" > "$IA_LOGS/velocidad-$V.log" 2>&1 &
@@ -59,7 +59,7 @@ for V in $LISTA; do
   done
   CARGA=$(( $(date +%s) - T0 ))
   RSS=$(ps -p $PID -o rss= | tr -d ' ')
-  LINEA=$(IA_SIN_PENSAR="$([ "$IA_MODELO_ELEGIDO" = qwen4 ] && echo off || echo none)" \
+  LINEA=$(IA_SIN_PENSAR="$(case "$IA_MODELO_ELEGIDO" in qwen4) echo off ;; muse) echo low ;; *) echo none ;; esac)" \
           python3 "$RAIZ/pruebas/medir.py" "http://127.0.0.1:$PUERTO" "$CLAVE" "$IA_MODELO_ELEGIDO $V: $ETIQUETA")
   RSS2=$(ps -p $PID -o rss= | tr -d ' ')
   kill $PID; wait $PID 2>/dev/null

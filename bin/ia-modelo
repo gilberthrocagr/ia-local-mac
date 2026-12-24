@@ -2,11 +2,12 @@
 # ia-modelo  Dice qué modelo usa la IA local, o la cambia de modelo.
 #
 #   ia-modelo                    dice cuál usa y cuáles hay
-#   ia-modelo qwen4              cambia a Qwen4-35B-A3B (si la IA está ocupada, no cambia nada)
-#   ia-modelo qwen3 --esperar    espera a que la IA termine lo que está haciendo y luego cambia
+#   ia-modelo muse               cambia a Muse Glimmer 1.5 30B sin filtros (si la IA está ocupada, no cambia nada)
+#   ia-modelo qwen4 --esperar    espera a que la IA termine lo que está haciendo y luego cambia
+#                                (desde el 24-dic-2026 solo Muse está instalado)
 #
-# Los dos modelos no caben juntos en la RAM, así que nunca están prendidos a la vez: apaga el que está
-# y después prende el otro. Lo demás es lo mismo con los dos (la página del iPhone por Tailscale, los
+# Dos modelos no caben juntos en la RAM, así que nunca están prendidos a la vez: apaga el que está
+# y después prende el otro. Lo demás es lo mismo con todos (la página del iPhone por Tailscale, los
 # chats guardados en la Mac, los trabajos, las fotos, crear imágenes, Aider).
 #
 # No cambia nada mientras la IA responde, hace un trabajo en la Mac o tiene una ventana de Aider
@@ -17,21 +18,21 @@ RAIZ="$(cd "$(dirname "$YO")/.." && pwd -P)"
 source "$RAIZ/config.sh"
 source "$RAIZ/lib/comun.sh"
 
-MODELOS="qwen3 qwen4"
+MODELOS="muse qwen4 qwen3"
 DOMINIO="gui/$(id -u)"
 ESPERAR=0
 NUEVO=""
 for a in "$@"; do
   case "$a" in
     --esperar) ESPERAR=1 ;;
-    qwen3|qwen4) NUEVO="$a" ;;
+    muse|qwen3|qwen4) NUEVO="$a" ;;
     -h|--help|ayuda) sed -n '2,13p' "$YO" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "No conozco «$a». Modelos: $MODELOS"; exit 2 ;;
   esac
 done
 
 ia_preparar_carpetas
-nombre_de() { case "$1" in qwen4) echo "Qwen4-35B-A3B" ;; *) echo "Qwen3.8-27B" ;; esac; }
+nombre_de() { case "$1" in muse) echo "Muse Glimmer 1.5 30B sin filtros" ;; qwen4) echo "Qwen4-35B-A3B" ;; *) echo "Qwen3.8-27B" ;; esac; }
 
 # ¿Este modelo está instalado entero? (en otra copia de bash, con sus propios ajustes)
 instalado() {
@@ -43,7 +44,7 @@ if [ -z "$NUEVO" ]; then
   for m in $MODELOS; do
     if instalado "$m" >/dev/null 2>&1; then echo "  $m: instalado"; else echo "  $m: no está instalado entero"; fi
   done
-  echo "Para cambiar: ia-modelo qwen3  o  ia-modelo qwen4"
+  echo "Para cambiar: ia-modelo muse, ia-modelo qwen4 o ia-modelo qwen3"
   exit 0
 fi
 

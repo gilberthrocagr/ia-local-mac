@@ -1,0 +1,43 @@
+# Ajustes de Aider para Muse Glimmer 1.5 30B (sin filtros, de AtomicChat) servido en local por llama.cpp.
+# Los tres nombres apuntan al MISMO modelo cargado; cambia solo cuánto piensa.
+# Muestreo: el que recomienda la ficha de Meta (temperature 1.0, top_p 0.95, top_k 64).
+# Muse acepta reasoning_effort low, medium, high y xhigh (sin «off»).
+
+- name: openai/muse-normal
+  edit_format: diff
+  use_repo_map: true
+  use_temperature: 1.0
+  weak_model_name: openai/muse-rapido
+  extra_params:
+    max_tokens: 32768
+    top_p: 0.95
+    extra_body:
+      top_k: 64
+      min_p: 0.0
+      reasoning_effort: high     # lo que pide Meta para programar y trabajar solo
+
+- name: openai/muse-profundo
+  edit_format: diff
+  use_repo_map: true
+  use_temperature: 1.0
+  weak_model_name: openai/muse-rapido
+  extra_params:
+    max_tokens: 32768
+    top_p: 0.95
+    extra_body:
+      top_k: 64
+      min_p: 0.0
+      reasoning_effort: xhigh    # el nivel más alto de Muse
+
+# Para las tareas de servicio de Aider (resumir la conversación larga): pensando lo mínimo.
+- name: openai/muse-rapido
+  edit_format: diff
+  use_repo_map: true
+  use_temperature: 1.0
+  extra_params:
+    max_tokens: 4096
+    top_p: 0.95
+    extra_body:
+      top_k: 64
+      min_p: 0.0
+      reasoning_effort: low

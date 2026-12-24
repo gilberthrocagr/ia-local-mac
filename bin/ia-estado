@@ -28,7 +28,7 @@ if ia_servidor_vivo; then
   else
     echo "IA local: PRENDIDA, cargando el modelo"
   fi
-  echo "  Modelo: $(ps -p "$PID" -o command= 2>/dev/null | /usr/bin/grep -q "Qwen4" && echo "Qwen4-35B-A3B" || echo "Qwen3.8-27B")$(ia_motor_al_dia "$PID" || echo " (ojo: el elegido es $IA_MODELO_ELEGIDO; para pasarlo: ia-modelo $IA_MODELO_ELEGIDO)")"
+  echo "  Modelo: $(ps -p "$PID" -o command= 2>/dev/null | /usr/bin/awk '/Muse-Glimmer/ {print "Muse Glimmer 1.5 30B sin filtros"; next} /Qwen4/ {print "Qwen4-35B-A3B"; next} {print "Qwen3.8-27B"}')$(ia_motor_al_dia "$PID" || echo " (ojo: el elegido es $IA_MODELO_ELEGIDO; para pasarlo: ia-modelo $IA_MODELO_ELEGIDO)")"
   echo "  Memoria que ocupa: $(gb "${RSS:-0}") GB"
   echo "  Sesiones de Aider abiertas: $SESIONES"
   echo "  Motor: pid $PID, puerto $(ia_puerto_activo) (solo este equipo)"

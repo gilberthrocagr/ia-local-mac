@@ -3,8 +3,10 @@
 # Sirve para instalar desde cero y para reparar: lo que ya está bien no lo vuelve a bajar.
 #
 #   1. Motor: llama.cpp oficial para macOS arm64 (con su huella comprobada)
-#   2. Modelo, con su huella comprobada: el que diga ia-modelo (estado/modelo); si no, Qwen4:
-#        ./instalar.sh                           Qwen4-35B-A3B Q8_0 de ggml-org (3 partes, 49 GB + 2,6 GB)
+#   2. Modelo, con su huella comprobada: el que diga ia-modelo (estado/modelo); si no, Muse:
+#        ./instalar.sh                           Muse Glimmer 1.5 30B sin filtros, Q6_K de AtomicChat
+#                                                (22,9 GB + su ayudante DFlash2 3 GB + su vista 3,9 GB)
+#        IA_MODELO_ELEGIDO=qwen4 ./instalar.sh   Qwen4-35B-A3B Q8_0 de ggml-org (3 partes, 49 GB + 2,6 GB)
 #        IA_MODELO_ELEGIDO=qwen3 ./instalar.sh   el anterior, Qwen3.8-27B Q8_0 de bartowski (29,1 GB)
 #   3. Vista (fotos) y crear imágenes
 #   4. Aider 0.86.2 con uv
@@ -15,8 +17,8 @@ RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$RAIZ/config.sh"
 source "$RAIZ/lib/comun.sh"
 
-if [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
-  MOTOR_VERSION="b13559"        # Qwen4 pide ≥ b13077
+if [ "$IA_MODELO_ELEGIDO" = "qwen4" ] || [ "$IA_MODELO_ELEGIDO" = "muse" ]; then
+  MOTOR_VERSION="b13559"        # Qwen4 pide ≥ b13077; b13559 ya trae Muse y DFlash2
   MOTOR_SHA256="59fdff6b7407771bbeb3cfe7122fcb908193905ff8b2046467a87391c9f19d44"
 else
   MOTOR_VERSION="b12292"
@@ -30,6 +32,12 @@ QWEN4_ARCHIVOS="b03df4acf9c15005f646f0fe5800e08f6612d8e91542037c5efec740752afe97
 a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491 614194208 mmproj-Qwen4-35B-A3B-Q8_0.gguf
 26cf4dec3de9cbca3ed3f5a72278b091f86ab90320d4eaffc2b1557b744f7eb2 2006806176 mtp-Qwen4-35B-A3B-Q8_0.gguf
 3c4409015f3c39342f41797094ba5d0789c4001c8cf5ad0162292f9737146ff7 42619392576 Qwen4-35B-A3B-Q8_0-00002-of-00003.gguf"
+# Muse: de AtomicChat (la versión sin filtros), fijado a la versión del repositorio que se probó.
+MUSE_REPO="AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF"
+MUSE_COMMIT="e7a89419e5ef0e888720dd2eca9c7e76fdbfb9a2"
+MUSE_ARCHIVOS="b261158ba7a3944c723da189adaa5f0f92fefe71310b4e7ae4bdd96c02331235 2959526912 dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf
+c59b3318db3e93dda9c60a651b4fcbff81451540946b5ee46ea1dfe1a8d146c7 3849174048 mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf
+090ef24490baf0a13ce916e9e9f0144fe0bd451981b9f0e3cb3a27e76b498ef4 22867239904 Muse-Glimmer-1.5-30B-Uncensored-Q6_K.gguf"
 # Fijado a la versión del repositorio que se probó (no a "main"): si el autor vuelve a subir el
 # archivo, se sigue bajando este y su huella cuadra.
 MODELO_COMMIT="87410e7b9a5c21e6ca70c0c9cc5237de909fe621"
@@ -59,7 +67,31 @@ fi
 ln -sfn "llama-$MOTOR_VERSION" "$RAIZ/motor/actual"
 "$IA_MOTOR" --version 2>&1 | head -1
 
-if [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
+if [ "$IA_MODELO_ELEGIDO" = "muse" ]; then
+paso "2/5 Modelo Muse Glimmer 1.5 30B sin filtros (Q6_K, 22,9 GB) con su DFlash2 y su vista (6,8 GB)"
+mkdir -p "$(dirname "$IA_MODELO")"
+echo "$MUSE_ARCHIVOS" | while read -r SHA BYTES NOMBRE; do
+  F="$(dirname "$IA_MODELO")/$NOMBRE"
+  echo "$SHA $BYTES" > "$F.sha256-esperado"
+  if [ -f "$F.verificado" ] && [ "$(stat -f %z "$F" 2>/dev/null)" = "$BYTES" ]; then
+    echo "  ya está: $NOMBRE"; continue
+  fi
+  rm -f "$F.verificado"
+  [ "$(stat -f %z "$F" 2>/dev/null || echo 0)" -gt "$BYTES" ] && mv -f "$F" "$F.corrupto"
+  until [ "$(stat -f %z "$F" 2>/dev/null || echo 0)" = "$BYTES" ]; do
+    echo "  bajando $NOMBRE (si se corta, vuelve a ejecutar instalar.sh y sigue donde iba)..."
+    curl -L --fail -C - --retry 5 --retry-delay 10 -# -o "$F" \
+      "https://huggingface.co/$MUSE_REPO/resolve/$MUSE_COMMIT/$NOMBRE" || sleep 10
+  done
+  echo "  comprobando la huella de $NOMBRE..."
+  if ! echo "$SHA  $F" | shasum -a 256 -c - >/dev/null; then
+    mv -f "$F" "$F.corrupto"
+    echo "$NOMBRE bajó dañado (lo dejé como $F.corrupto). Vuelve a ejecutar instalar.sh"
+    exit 1
+  fi
+  date '+%Y-%m-%d %H:%M' > "$F.verificado"
+done
+elif [ "$IA_MODELO_ELEGIDO" = "qwen4" ]; then
 paso "2/5 Modelo Qwen4-35B-A3B Q8_0 (3 partes, 49 GB) con su MTP y su vista (2,6 GB)"
 mkdir -p "$(dirname "$IA_MODELO")"
 echo "$QWEN4_ARCHIVOS" | while read -r SHA BYTES NOMBRE; do
@@ -137,7 +169,7 @@ bajar_comprobado() {
     mv -f "$dest.parte" "$dest.corrupto"; echo "  ${dest##*/} bajó dañado: vuelve a ejecutar instalar.sh"; return 1
   fi
 }
-if [ "$IA_VISTA" = "si" ] && [ "$IA_MODELO_ELEGIDO" != "qwen4" ]; then   # la de Qwen4 viene en el paso 2
+if [ "$IA_VISTA" = "si" ] && [ "$IA_MODELO_ELEGIDO" = "qwen3" ]; then   # la de Muse y la de Qwen4 vienen en el paso 2
   bajar_comprobado "https://huggingface.co/bartowski/Qwen3.8-27B-GGUF/resolve/$MODELO_COMMIT/mmproj-Qwen3.8-27B-f16.gguf" \
     "$IA_VISTA_MMPROJ" cb0a71fe9b84af2552fc6260acf8e9773a29d115c683aba01c72a7ac537b212b || exit 1
 fi
